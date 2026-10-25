@@ -129,14 +129,18 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 
 ## Export & import
 
-### Import from Brightspace
-- Choose or drop a CSV. Recognized: `OrgDefinedId`, `Username`, `Last Name`, `First Name`, `Email`, `End-of-Line Indicator`; `… Points Grade [<Numeric …>]` and `… Text Grade`. MaxPoints read from the tag (else 100). Comma, semicolon or tab separated.
-- Skipped and listed: Pass/Fail, Grade Symbol / Scheme Symbol, final-grade columns, duplicates.
-- **Preview:** target class (best roster match, any class, or new), students matched/new/missing (missing ones point to Check for drops), column include/map, counts of fills and matches, conflict table with per-cell choice.
-- Applying makes an automatic copy first, links items to their Brightspace headers, and shows **Undo import**.
+### Import grades (Brightspace export or any CSV)
+- Choose a CSV in the Export & import tab's Import card, press **⌘I / Ctrl+I** on any tab for the **Import overlay** (drop area, Choose CSV, the quick-import setting and file-format notes; ⌘I again or Esc closes it), or drop a CSV anywhere in the app. **Importing never changes the tab you're on:** the preview opens as an overlay, and after importing on Enter grades the grid jumps to the imported item (clearing a category filter or item search that would hide it). The view's filters and undo history are kept unless the import switched classes. Comma, semicolon or tab separated (Excel "Save as CSV" works).
+- **Row order never matters:** each row is matched to a student by Username → ID → email → name (accents, case and name order ignored); then close names (shared first and last name, extra surnames, or within 2 letters) are offered for confirmation.
+- **Student columns** are recognized under common names: Username / User / NetID; OrgDefinedId / Student ID / ID; Email; Name (“Last, First” or “First Last”); Last Name + First Name. At least one is required (otherwise a message lists them).
+- **Grade columns:** Brightspace `… Points Grade <Numeric MaxPoints:N>` and `… Text Grade` as before (Pass/Fail, symbols and final-grade columns skipped). Any other column is a grade item: a column whose name matches an item fills it; otherwise a new item. The maximum comes from the header (`Quiz 4 (/10)`, `(out of 10)`, `/10`, `(10 pts)`) or can be set in the preview. All-numeric columns (EX allowed) are points; anything else is a comment item. The app's own calculated columns (Course %, Letter, Standing, Missing, Status, Section) are skipped, so the Spreadsheet copy re-imports cleanly.
+- **Import right away** (checkbox in the Import card and overlay, on by default): when every row matches a student exactly, every column maps to an item (new items have a maximum in the header), no grade here would be overwritten, nothing is unreadable and there's something new, the file imports immediately into the matching class (the open class if it matches every row), jumps to the item if there was one, and shows a toast with **Undo import**. Otherwise the preview opens and says why.
+- **Unmatched rows** (existing class): new students are rare mid-semester, so rows that match no student are flagged in a red box at the top of the preview and **skipped by default**. Each row shows what the file has (name, username, email, ID) and its grades, with a choice: Skip this row · Match to a student in this class (closest names first, already-matched students marked) · Add as a new student. Unchecking a close-name match moves that row into this box. The toast reports skipped rows and added students. For a new class, every row becomes a student.
+- **Preview:** target class (the open class if every row matches, else the best roster match, any class, or new), students matched / to confirm / new / not in the file, column include, map and Out of, fills and matches, conflicts (this app vs Brightspace or the file) with per-cell choice.
+- Grades from a Brightspace export count as already in Brightspace; grades from any other file are marked as not yet exported, so the next export picks them up. Applying makes an automatic copy first and logs the batch in the change history.
 
 ### Export for Brightspace
-- **Export comes first** on the tab (it's the common task); Import is a one-line card below it (Choose CSV…, or drop a file anywhere; the Brightspace export steps are folded away). An import preview, when one is open, appears at the top.
+- **Export comes first** on the tab (it's the common task); Import is a one-line card below it (Choose CSV…, or drop a file anywhere; the quick-import setting and file-format notes, with the Brightspace export steps folded away). The import preview opens as an overlay, not on the tab.
 - **⌘B / Ctrl+B** opens the same export list as an overlay from any tab (it finishes a cell being typed first): the same search, category and status filters, sort, checkboxes, Download CSV and Open Brightspace import. The overlay keeps its own search, filters and sort (remembered per class) and starts **sorted by Last edited, newest first**; the tab starts in column order. The search box has focus; ⌘B again or Esc closes it (Esc first clears a search), and **Go to Export & import** switches to the tab. The row with Download CSV and Open Brightspace import stays pinned in view at the bottom, so it never needs scrolling to on a small screen. It stays open after a download so you can open Brightspace next.
 - **Open Brightspace import after downloading** (checkbox beside Download CSV, shared by the tab and the overlay, remembered): when on, Download CSV also opens the import page in a new tab (asks for the link first if the class has none).
 - Browsers don't let a page open a tab in the background, but ⌘-click / Ctrl+click on any Open Brightspace import button does (the buttons are real links; a hint says so). Toasts show above open dialogs so their buttons can be clicked.
@@ -169,8 +173,8 @@ If the saved data can't be parsed, it is copied to `gradebook-v1:unreadable` and
 - Arrows / Tab / Home / End / PgUp / PgDn move; Ctrl/⌘+arrow jumps to an edge.
 - Type a number (or EX) to enter a score; Enter / F2 edits; Delete clears.
 - N / Alt+N note · I / Alt+I summary · H cell history / Alt+H class history · Alt+R re-sort.
-- Ctrl/⌘+Z undo; Ctrl/⌘+Shift+Z or Ctrl+Y redo; Ctrl/⌘+S download a backup; Ctrl/⌘+B export overlay.
-- Esc closes the top pop-up (dialog, summary, history, ⌘B overlay), even if focus has left it; in a search box with text, the first Esc clears the search.
+- Ctrl/⌘+Z undo; Ctrl/⌘+Shift+Z or Ctrl+Y redo; Ctrl/⌘+S download a backup; Ctrl/⌘+B export overlay; Ctrl/⌘+I import overlay.
+- Esc closes the top pop-up (dialog, summary, history, ⌘B and ⌘I overlays, import preview), even if focus has left it; in a search box with text, the first Esc clears the search.
 - Alt+1–6 switch tabs; Alt+C Class menu; `?` lists shortcuts.
 
 ## Later (not built)

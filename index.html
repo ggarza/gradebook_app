@@ -145,6 +145,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace;background:var(--panel2);
 .pill.none{color:var(--dim);border:1px solid var(--line2)}
 .note{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:9px 12px;margin:10px 0;color:#cfd5df}
 .note.warn{border-left-color:var(--amber)}
+.note.bad{border-left-color:var(--red);background:rgba(255,107,107,.09);color:#ffd2d2}
 .drop{border:2px dashed var(--line2);border-radius:12px;padding:22px;text-align:center;color:var(--muted)}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:14px;padding:0;max-width:min(620px,94vw);width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 dialog::backdrop{background:rgba(0,0,0,.6)}
@@ -262,7 +263,7 @@ details summary{cursor:pointer}
   <section id="v-data" class="view"></section>
 </main>
 <div id="toast" class="toast" role="status"></div>
-<div id="dropOverlay" class="dropov">Drop a Brightspace CSV to import, or a backup file to restore</div>
+<div id="dropOverlay" class="dropov">Drop a CSV to import grades, or a backup file to restore</div>
 <input type="file" id="csvFile" accept=".csv,.txt,text/csv" hidden>
 <input type="file" id="bakFile" accept=".json,application/json" hidden>
 
@@ -1156,6 +1157,10 @@ function gridKey(e) {
 }
 
 document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'i') {
+    if (impPickDlg) { e.preventDefault(); impPickDlg.close(); return; }
+    if (!document.querySelector('dialog[open]')) { e.preventDefault(); importPicker(); return; }
+  }
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
     if (expDlg) { e.preventDefault(); expDlg.close(); return; }
     if (!document.querySelector('dialog[open]')) { e.preventDefault(); exportDialog(); return; }
@@ -2103,39 +2108,77 @@ function parseCSV(t) {
 const csvCell = v => { v = String(v ?? ''); return /[",\r\n]|^\s|\s$/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 const csvLine = a => a.map(csvCell).join(',');
 
-/* ================= Brightspace import ================= */
-const ID_COLS = {'orgdefinedid': 'orgId', 'username': 'username', 'last name': 'last', 'first name': 'first', 'email': 'email', 'end-of-line indicator': 'eol'};
+/* ================= Import (Brightspace exports or any CSV) ================= */
+/* Rows are matched to students by Username, ID, email or name, so their order never matters.
+   Identity columns are recognized under many names; every other column is a grade column. */
+const ID_ALIASES = {
+  orgId: ['orgdefinedid', 'org defined id', 'orgid', 'org id', 'student id', 'studentid', 'id', 'id number', 'student number', 'student #', 'utrgv id'],
+  username: ['username', 'user name', 'user', 'login', 'netid', 'net id', 'user id', 'userid'],
+  email: ['email', 'email address', 'e-mail', 'e mail', 'mail', 'student email'],
+  last: ['last name', 'lastname', 'last', 'surname', 'family name'],
+  first: ['first name', 'firstname', 'first', 'given name', 'preferred name'],
+  name: ['name', 'full name', 'student', 'student name', 'name (last, first)', 'last, first', 'last name, first name'],
+  eol: ['end-of-line indicator', 'end of line indicator']
+};
+const ID_OF = new Map(Object.entries(ID_ALIASES).flatMap(([k, v]) => v.map(a => [a, k])));
+const CALC_COL = /^(section|status|role|role name|course ?%?|letter|letter grade|standing|missing|average ?%?|avg ?%?|(calculated|adjusted) final grade.*|final grade.*)$/;
+const hnorm = h => fold(h).replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 function classifyHeader(h) {
   const m = h.match(/^(.*?)\s+(Points Grade|Text Grade|Grade Symbol|Scheme Symbol)\s*(?:<([^>]*)>)?\s*$/i);
-  if (!m) return {skip: /final grade/i.test(h) ? 'final grade (calculated in Brightspace)' : 'not a grade item column'};
+  if (!m) return null;
   const base = m[1].trim(), kind = m[2].toLowerCase(), tag = (m[3] || '').trim();
   if (kind === 'points grade') {
     if (/pass\s*\/\s*fail/i.test(tag)) return {skip: 'Pass/Fail item'};
     if (tag && !/^numeric/i.test(tag)) return {skip: tag.split(/\s/)[0] + ' item'};
     const mp = tag.match(/MaxPoints:\s*([\d.]+)/i);
-    return {base, type: 'num', max: mp ? +mp[1] : null};
+    return {base, type: 'num', max: mp ? +mp[1] : null, bs: true};
   }
-  if (kind === 'text grade') return {base, type: 'text'};
+  if (kind === 'text grade') return {base, type: 'text', bs: true};
   return {skip: 'letter grade / scheme symbol'};
 }
+/* "Quiz 4 (/10)", "Quiz 4 (out of 10)", "Quiz 4 /10", "Quiz 4 (10 pts)" → name and maximum. */
+function plainHeader(h) {
+  const t = h.trim();
+  const m = t.match(/^(.*?)\s*[\(\[]\s*(?:\/|out of|of|max)\s*([\d.]+)\s*(?:pts?|points)?\s*[\)\]]\s*$/i)
+    || t.match(/^(.*?\S)\s*\/\s*([\d.]+)\s*$/) || t.match(/^(.*?)\s*[\(\[]\s*([\d.]+)\s*(?:pts?|points)\s*[\)\]]\s*$/i);
+  return m && m[1].trim() ? {base: m[1].trim(), max: +m[2]} : {base: t, max: null};
+}
 function analyzeCSV(text, fname) {
-  const rows = parseCSV(text);
+  const rows = parseCSV(text).map(r => r.map(x => String(x ?? '')));
   if (!rows.length) throw new Error('The file is empty.');
   const hdr = rows[0].map(h => h.trim());
+  const data = rows.slice(1).filter(r => r.some(x => x.trim() !== ''));
   const ids = {}; const cols = [], skipped = [];
   hdr.forEach((h, i) => {
-    const k = ID_COLS[h.toLowerCase()]; if (k) { if (ids[k] == null) ids[k] = i; return; }
     if (!h) return;
-    const r = classifyHeader(h);
-    if (r.skip) skipped.push({h, why: r.skip}); else cols.push({i, header: h, ...r});
+    const hn = hnorm(h), k = ID_OF.get(hn);
+    if (k) { if (ids[k] == null) ids[k] = i; else skipped.push({h, why: 'second ' + h + ' column'}); return; }
+    const b = classifyHeader(h);
+    if (b && b.skip) { skipped.push({h, why: b.skip}); return; }
+    if (!b && CALC_COL.test(hn)) { skipped.push({h, why: 'calculated column'}); return; }
+    const vals = data.map(r => (r[i] ?? '').trim()).filter(Boolean);
+    let col;
+    if (b) col = {i, header: h, ...b};
+    else {
+      const ph = plainHeader(h);
+      const numeric = vals.every(v => normNum(v) !== null);
+      col = {i, header: h, base: ph.base, type: numeric ? 'num' : 'text', max: numeric ? ph.max : null, bs: false};
+    }
+    col.n = vals.length;
+    cols.push(col);
   });
-  if (ids.username == null && ids.orgId == null) throw new Error('This file has no Username or OrgDefinedId column, so students can\'t be matched. Export it from Brightspace with Username (or Org Defined ID) checked.');
-  const data = rows.slice(1).filter(r => r.some(x => String(x).trim() !== ''));
+  if (['orgId', 'username', 'email', 'name', 'last', 'first'].every(k => ids[k] == null))
+    throw new Error('Couldn\'t find a column that identifies students. Name one of the columns Username, Email, ID, Name, or Last Name and First Name.');
   const get = (r, k) => ids[k] == null ? '' : String(r[ids[k]] ?? '').trim();
-  const students = data.map(r => ({orgId: get(r, 'orgId'), username: get(r, 'username'), first: get(r, 'first'), last: get(r, 'last'), email: get(r, 'email')}));
+  const students = data.map(r => {
+    let first = get(r, 'first'), last = get(r, 'last');
+    if (!first && !last && ids.name != null) ({first, last} = splitName(get(r, 'name')));
+    return {orgId: get(r, 'orgId'), username: get(r, 'username'), first, last, email: get(r, 'email')};
+  });
   const seen = new Set();
-  for (const col of cols) { const k = normN(col.base) + '|' + col.type; col.dup = seen.has(k); seen.add(k); }
-  return {fname, hdr, rows: data, students, cols, skipped};
+  for (const col of cols) { const k = normN(col.base); col.dup = seen.has(k); seen.add(k); }
+  const kind = cols.some(c => c.bs) ? 'brightspace' : 'csv';
+  return {fname, hdr, rows: data, students, cols, skipped, kind, ids};
 }
 function matchStudent(list, f) {
   const u = normU(f.username), o = fold(f.orgId).replace(/^#/, ''), e = fold(f.email), k = nameKey(f.first, f.last);
@@ -2148,58 +2191,115 @@ function matchStudent(list, f) {
 function bestClassFor(an) {
   let best = null, bestN = 0;
   for (const c of DB.classes) { const n = an.students.filter(f => matchStudent(c.students, f)).length; if (n > bestN) { best = c; bestN = n; } }
-  return best;
+  if (!best) for (const c of DB.classes) { const n = an.students.filter(f => c.students.some(s => !s.dropped && nameNear(s, f))).length; if (n > bestN) { best = c; bestN = n; } }
+  return best && bestN >= Math.max(1, Math.ceil(an.students.length * 0.3)) ? best : null;
 }
+const impClass = I => I.target === 'new' ? null : DB.classes.find(x => x.id === I.target);
+const sidOf = (I, ri) => I.match[ri] || (I.near[ri] && I.near[ri].on ? I.near[ri].sid : null) || (I.rowFix[ri]?.mode === 'match' ? I.rowFix[ri].sid : null);
+/* Rows that match no student: in an existing class they're skipped unless you choose to match or add them (new students mid-semester are rare). */
+const rowAdd = (I, ri) => I.target === 'new' || I.rowFix[ri]?.mode === 'add';
 function startImport(text, fname) {
+  if (impPickDlg) impPickDlg.close();
   let an;
   try { an = analyzeCSV(text, fname); } catch (e) { toast(e.message, {warn: true}); return; }
-  const best = bestClassFor(an);
-  S.imp = {an, target: best ? best.id : 'new', newName: fname.replace(/\.[^.]+$/, '').replace(/^Grades?_?/i, '').replace(/_/g, ' ').trim() || 'New class', addNew: true, choice: new Map()};
-  planImport(); setView('bs');
-  setTimeout(() => { const el = $('#impCard'); if (el) el.scrollIntoView({block: 'start'}); }, 30);
+  const best = (S.imp?.forClass && DB.classes.find(x => x.id === S.imp.forClass)) || (cls() && an.students.filter(f => matchStudent(cls().students, f)).length === an.students.length ? cls() : null) || bestClassFor(an);
+  S.imp = {an, target: best ? best.id : 'new', newName: fname.replace(/\.[^.]+$/, '').replace(/^Grades?_?/i, '').replace(/_/g, ' ').trim() || 'New class', rowFix: {}, choice: new Map()};
+  planImport();
+  const why = importNeedsReview();
+  if (!why && DB.ui.quickImport !== false) { applyImport(true); return; }
+  S.imp.why = why;
+  importDialog();
 }
 function planImport() {
-  const I = S.imp, an = I.an; const c = I.target === 'new' ? null : DB.classes.find(x => x.id === I.target);
+  const I = S.imp, an = I.an; const c = impClass(I);
   const list = c ? c.students : [];
+  I.rowFix = {};
   I.match = an.students.map(f => matchStudent(list, f)?.id || null);
-  const matchedIds = new Set(I.match.filter(Boolean));
-  I.missing = c ? c.students.filter(s => !s.dropped && !matchedIds.has(s.id)) : [];
+  const used = new Set(I.match.filter(Boolean));
+  I.near = an.students.map((f, ri) => {
+    if (I.match[ri] || !c || !(f.first || f.last)) return null;
+    const s = list.find(x => !used.has(x.id) && !x.dropped && nameNear(x, f));
+    if (!s) return null; used.add(s.id); return {sid: s.id, on: true};
+  });
+  I.missing = c ? c.students.filter(s => !s.dropped && !used.has(s.id)) : [];
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
-    if (c) it = c.items.find(x => x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => x.type === col.type && normN(x.name) === normN(col.base));
-    return {col, include: true, mapTo: it ? it.id : 'new'};
+    if (c) it = c.items.find(x => x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
+    return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null)};
   });
   I.dupCols = an.cols.filter(col => col.dup);
 }
+/* Why a file can't be imported straight away (null = nothing to decide). */
+function importNeedsReview() {
+  const I = S.imp, c = impClass(I);
+  if (!c) return 'it doesn\'t match an existing class';
+  const cells = computeImportCells();
+  const unmatched = I.an.students.filter((f, ri) => !sidOf(I, ri)).length;
+  if (unmatched) return `${plural(unmatched, 'row')} didn't match a student`;
+  if (I.near.some(Boolean)) return 'some names need confirming';
+  if (!I.items.some(p => p.include)) return 'no grade columns were found';
+  if (I.items.some(p => p.include && p.mapTo === 'new' && p.col.type === 'num' && !p.col.max)) return 'a new item needs its “out of”';
+  if (cells.conflicts.length) return `${plural(cells.conflicts.length, 'grade differs', 'grades differ')} from what's here`;
+  if (cells.bad) return `${plural(cells.bad, 'value')} couldn't be read`;
+  if (!cells.fills.length) return 'nothing new to import';
+  return null;
+}
 function computeImportCells() {
-  const I = S.imp, an = I.an; const c = I.target === 'new' ? null : DB.classes.find(x => x.id === I.target);
+  const I = S.imp, an = I.an; const c = impClass(I);
   const fills = [], conflicts = []; let bad = 0, same = 0;
   for (const p of I.items) {
     if (!p.include) continue;
     const it = c && p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
+    const asNum = it ? it.type === 'num' : p.col.type === 'num';
     an.rows.forEach((r, ri) => {
-      const sid = I.match[ri]; if (!sid && !I.addNew) return;
+      const sid = sidOf(I, ri); if (!sid && !rowAdd(I, ri)) return;
       const raw = String(r[p.col.i] ?? '').trim(); if (raw === '') return;
-      let v = raw; if (p.col.type === 'num') { v = normNum(raw); if (v === null || v === 'EX') { bad++; return; } }
+      let v = raw; if (asNum) { v = normNum(raw); if (v === null || (v === 'EX' && p.col.bs)) { bad++; return; } }
       const appV = sid && it ? getG(c, sid, it.id) : '';
       if (appV === '') fills.push({ri, p, v});
-      else if (p.col.type === 'num' ? +appV === +v : appV === v) same++;
+      else if (asNum && isScore(appV) && isScore(v) ? +appV === +v : appV === v) same++;
       else conflicts.push({key: ri + '|' + p.col.i, ri, p, sid, iid: it.id, app: appV, bs: v});
     });
   }
   return {fills, conflicts, bad, same};
 }
+function unmatchedHTML(I, c, rows) {
+  const an = I.an;
+  const who = f => [f.last || f.first ? esc([f.last, f.first].filter(Boolean).join(', ')) : '', f.username ? `<span class="dim">${esc(f.username.replace(/^#/, ''))}</span>` : '', f.email ? `<span class="dim">${esc(f.email)}</span>` : '', f.orgId ? `<span class="dim">ID ${esc(f.orgId)}</span>` : ''].filter(Boolean).join(' · ') || '<span class="dim">(no name)</span>';
+  const taken = new Set(an.students.map((f, ri) => I.match[ri] || (I.near[ri]?.on ? I.near[ri].sid : null)).filter(Boolean));
+  const grades = ri => I.items.filter(p => p.include).map(p => { const v = String(an.rows[ri][p.col.i] ?? '').trim(); return v ? `${esc(p.col.base)}: ${esc(v)}` : ''; }).filter(Boolean).join(', ');
+  const tr = ri => {
+    const f = an.students[ri], key = nameKey(f.first, f.last), fx = I.rowFix[ri] || {mode: 'skip'};
+    const cands = c.students.filter(s => !s.dropped).map(s => ({s, d: key ? lev(key, nameKey(s.first, s.last)) : 99, used: taken.has(s.id)})).sort((a, b) => a.d - b.d || cmpName(a.s, b.s));
+    const val = fx.mode === 'match' ? 'm:' + fx.sid : fx.mode;
+    return `<tr><td>${who(f)}</td><td class="muted" style="font-size:12.5px">${grades(ri) || '—'}</td>
+      <td><select data-fix="${ri}" style="max-width:300px"><option value="skip" ${val === 'skip' ? 'selected' : ''}>Skip this row (don't import it)</option>
+        <optgroup label="Match to a student in this class (closest first)">${cands.map((x, k) => `<option value="m:${x.s.id}" ${val === 'm:' + x.s.id ? 'selected' : ''}>${esc(plainName(x.s))}${k === 0 && x.d < 99 ? ' (closest)' : ''}${x.used ? ' (already matched)' : ''}</option>`).join('')}</optgroup>
+        <option value="add" ${val === 'add' ? 'selected' : ''}>Add as a new student</option></select></td></tr>`;
+  };
+  return `<div class="note bad" style="margin-top:12px"><b>⚠ ${rows.length === 1 ? 'One row doesn\'t' : rows.length + ' rows don\'t'} match any student in ${esc(c.name)}.</b> Students are rarely added mid-semester, so this is probably a typo, a nickname, a different email, or the wrong class. ${rows.length === 1 ? 'Its grades are' : 'Their grades are'} skipped unless you choose otherwise.</div>
+    <div class="tblwrap"><table class="list"><thead><tr><th>In the file</th><th>Grades in that row</th><th>What to do</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>`;
+}
 function renderImportCard() {
   const I = S.imp, an = I.an;
-  const c = I.target === 'new' ? null : DB.classes.find(x => x.id === I.target);
-  const newRows = I.match.map((m, i) => m ? null : i).filter(i => i != null);
+  const c = impClass(I);
   const cells = computeImportCells(); I._cells = cells;
+  const newRows = an.students.map((f, ri) => sidOf(I, ri) ? null : ri).filter(i => i != null);
+  const nMatched = an.students.length - newRows.length;
+  const src = an.kind === 'brightspace' ? 'Brightspace' : 'the file';
   const classOpts = DB.classes.slice().sort((a, b) => natCmp(a.name, b.name)).map(x => `<option value="${x.id}" ${x.id === I.target ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-  const sameType = t => c ? c.items.filter(x => x.type === t) : [];
-  const itemRows = I.items.map((p, k) => `<tr><td><input type="checkbox" data-inc="${k}" ${p.include ? 'checked' : ''}></td><td>${esc(p.col.base)}<div class="dim" style="font-size:11.5px">${esc(p.col.header)}</div></td>
-      <td>${p.col.type === 'num' ? 'Points' + (p.col.max ? ' / ' + p.col.max : '') : 'Comment'}</td>
-      <td><select data-map="${k}" ${p.include ? '' : 'disabled'}><option value="new">New item “${esc(p.col.base)}”</option>${sameType(p.col.type).map(it => `<option value="${it.id}" ${p.mapTo === it.id ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</select></td></tr>`).join('');
+  const itemRows = I.items.map((p, k) => {
+    const it = c && p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
+    const opts = c ? c.items.filter(x => x.type === p.col.type || p.col.type === 'num') : [];
+    const maxCell = p.mapTo === 'new' && p.col.type === 'num'
+      ? `<input type="number" class="sm" data-max="${k}" min="0.01" step="any" value="${esc(p.max ?? 100)}" ${p.include ? '' : 'disabled'}>${p.col.max ? '' : ' <span class="warn" style="font-size:12px" title="The header doesn\'t say; check it">check</span>'}`
+      : it && it.type === 'num' ? `<span class="muted">${esc(it.max)}</span>` : '<span class="dim">—</span>';
+    return `<tr><td><input type="checkbox" data-inc="${k}" ${p.include ? 'checked' : ''}></td><td>${esc(p.col.base)}${p.col.header !== p.col.base ? `<div class="dim" style="font-size:11.5px">${esc(p.col.header)}</div>` : ''}${p.col.n ? '' : '<div class="dim" style="font-size:11.5px">empty column</div>'}</td>
+      <td>${p.col.type === 'num' ? 'Points' : 'Comment'}</td>
+      <td><select data-map="${k}" ${p.include ? '' : 'disabled'}><option value="new">New item “${esc(p.col.base)}”</option>${opts.map(x => `<option value="${x.id}" ${p.mapTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td><td class="r">${maxCell}</td></tr>`;
+  }).join('');
   const nm = s => `${fullName(s)}${(s.last || s.first) && s.username ? ` <span class="dim">${esc(dispUser(s))}</span>` : ''}`;
+  const nearRows = an.students.map((f, ri) => I.near[ri] ? `<tr><td><input type="checkbox" data-near="${ri}" ${I.near[ri].on ? 'checked' : ''}></td><td>${nm(f)}</td><td class="dim">in the file</td><td>↔</td><td><b>${fullName(stuById(c, I.near[ri].sid))}</b></td><td class="dim">in this class</td></tr>` : '').join('');
   const confRows = cells.conflicts.map(x => {
     const ch = I.choice.get(x.key) || 'app'; const s = stuById(c, x.sid);
     return `<tr><td>${nm(s)}</td><td>${esc(itemById(c, x.iid).name)}</td>
@@ -2207,73 +2307,145 @@ function renderImportCard() {
      <td><label><input type="radio" name="cf-${esc(x.key)}" data-cf="${esc(x.key)}" value="bs" ${ch === 'bs' ? 'checked' : ''}> ${esc(x.bs)}</label></td></tr>`;
   }).join('');
   const nNewItems = I.items.filter(p => p.include && p.mapTo === 'new').length;
-  return `<div class="card full" id="impCard">
-   <div class="row"><h2>Import preview</h2><span class="muted">${esc(an.fname)} · ${an.students.length} students · ${plural(an.cols.length, 'grade column')}</span><div class="grow"></div><button class="btn ghost" data-imp="cancel">Cancel</button></div>
+  return `<div id="impCard">
+   <div class="row"><span class="muted">${plural(an.students.length, 'row')} · ${plural(I.items.length, 'grade column')}</span>${I.why ? `<span class="dim" style="font-size:12.5px">· opened for review because ${esc(I.why)}</span>` : ''}</div>
    <div class="row" style="margin:10px 0 4px"><span class="lbl">Import into</span>
      <select id="impTarget">${classOpts}<option value="new" ${I.target === 'new' ? 'selected' : ''}>＋ New class…</option></select>
      ${I.target === 'new' ? `<input type="text" id="impNewName" value="${esc(I.newName)}" style="width:280px" placeholder="New class name">` : ''}
    </div>
+   ${c && newRows.length ? unmatchedHTML(I, c, newRows) : ''}
    <h3>Students</h3>
-   <div>${c ? `<span class="ok">${an.students.length - newRows.length} matched</span> · ` : ''}${newRows.length ? `<label><input type="checkbox" id="impAddNew" ${I.addNew ? 'checked' : ''}> Add <b>${newRows.length}</b> ${c ? 'new ' : ''}student${newRows.length === 1 ? '' : 's'}</label>` : 'no new students'}
-   ${newRows.length && c ? `<details style="margin-top:6px"><summary class="muted">Show new students</summary><div class="muted" style="margin:6px 0 0 18px">${newRows.map(i => nm(an.students[i])).join('<br>')}</div></details>` : ''}
-   ${I.missing.length ? `<div class="note warn"><b>${I.missing.length}</b> student${I.missing.length === 1 ? ' is' : 's are'} in this class but not in the file (dropped in Brightspace?). Nothing changes for them; use <b>Check for drops</b> in Set up class to review.<details><summary class="muted">Show</summary><div style="margin-top:6px">${I.missing.map(nm).join('<br>')}</div></details></div>` : ''}</div>
+   <div>${c ? `<span class="ok">${nMatched} matched</span>${newRows.length ? ` · <span class="bad"><b>${plural(newRows.length, 'row')}</b> not matched (see above)</span>` : ''}` : `All <b>${an.students.length}</b> rows become students of the new class`}
+   <span class="dim" style="font-size:12.5px"> · matched by ${[an.ids.username != null && 'username', an.ids.orgId != null && 'ID', an.ids.email != null && 'email', (an.ids.name != null || an.ids.last != null) && 'name'].filter(Boolean).join(', ')}; row order doesn't matter</span>
+   ${nearRows ? `<div class="note warn" style="margin-top:8px">Close but not identical names. Checked = same person; unchecked rows are listed as unmatched.</div><div class="tblwrap"><table class="list"><tbody>${nearRows}</tbody></table></div>` : ''}
+   ${I.missing.length && an.kind === 'brightspace' ? `<div class="note warn"><b>${I.missing.length}</b> student${I.missing.length === 1 ? ' is' : 's are'} in this class but not in the file (dropped in Brightspace?). Nothing changes for them; use <b>Check for drops</b> in Set up class to review.<details><summary class="muted">Show</summary><div style="margin-top:6px">${I.missing.map(nm).join('<br>')}</div></details></div>` : I.missing.length ? `<p class="dim" style="margin:6px 0 0;font-size:12.5px">${plural(I.missing.length, 'student')} in this class ${I.missing.length === 1 ? 'isn\'t' : 'aren\'t'} in the file; nothing changes for them.</p>` : ''}</div>
    <h3>Grade columns</h3>
-   ${I.items.length ? `<div class="tblwrap"><table class="list"><thead><tr><th>Import</th><th>Column in the file</th><th>Type</th><th>Goes into</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : '<div class="muted">No Points or Text grade columns found.</div>'}
+   ${I.items.length ? `<div class="tblwrap"><table class="list"><thead><tr><th>Import</th><th>Column in the file</th><th>Type</th><th>Goes into</th><th class="r">Out of</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : '<div class="muted">No grade columns found.</div>'}
    ${an.skipped.length || I.dupCols.length ? `<details style="margin-top:8px"><summary class="muted">${plural(an.skipped.length + I.dupCols.length, 'column')} not imported</summary><table class="list" style="margin-top:6px">${an.skipped.map(s => `<tr><td>${esc(s.h)}</td><td class="dim">${esc(s.why)}</td></tr>`).join('')}${I.dupCols.map(col => `<tr><td>${esc(col.header)}</td><td class="dim">duplicate column</td></tr>`).join('')}</table></details>` : ''}
    <h3>Grades</h3>
-   <div>Fills <b>${cells.fills.length}</b> blank cell${cells.fills.length === 1 ? '' : 's'} · <b>${cells.same}</b> already match${cells.bad ? ` · <span class="warn">${cells.bad} non-numeric value${cells.bad === 1 ? '' : 's'} skipped</span>` : ''}${nNewItems ? ` · adds <b>${nNewItems}</b> grade item${nNewItems === 1 ? '' : 's'}` : ''}. Blank cells in the file never erase a grade here.</div>
-   ${cells.conflicts.length ? `<div class="note warn" style="margin-top:10px"><div class="row"><b>${cells.conflicts.length} grade${cells.conflicts.length === 1 ? ' differs' : 's differ'}</b> between this app and Brightspace. Pick which to keep:<div class="grow"></div><button class="btn small" data-imp="allapp">Keep all app values</button><button class="btn small" data-imp="allbs">Use all Brightspace values</button></div></div>
-     <div class="tblwrap"><table class="list"><thead><tr><th>Student</th><th>Item</th><th>In this app</th><th>In Brightspace</th></tr></thead><tbody>${confRows}</tbody></table></div>` : ''}
-   <div class="row" style="margin-top:14px"><div class="grow"></div><button class="btn" data-imp="cancel">Cancel</button><button class="btn primary" data-imp="apply">Import</button></div>
+   <div>Fills <b>${cells.fills.length}</b> blank cell${cells.fills.length === 1 ? '' : 's'} · <b>${cells.same}</b> already match${cells.bad ? ` · <span class="warn">${cells.bad} value${cells.bad === 1 ? '' : 's'} that aren't scores skipped</span>` : ''}${nNewItems ? ` · adds <b>${nNewItems}</b> grade item${nNewItems === 1 ? '' : 's'}` : ''}. Blank cells in the file never erase a grade here.${an.kind === 'brightspace' ? '' : ' Imported grades are marked as not yet exported to Brightspace.'}</div>
+   ${cells.conflicts.length ? `<div class="note warn" style="margin-top:10px"><div class="row"><b>${cells.conflicts.length} grade${cells.conflicts.length === 1 ? ' differs' : 's differ'}</b> between this app and ${src}. Pick which to keep:<div class="grow"></div><button class="btn small" data-imp="allapp">Keep all app values</button><button class="btn small" data-imp="allbs">Use all values from ${src}</button></div></div>
+     <div class="tblwrap"><table class="list"><thead><tr><th>Student</th><th>Item</th><th>In this app</th><th>In ${src}</th></tr></thead><tbody>${confRows}</tbody></table></div>` : ''}
   </div>`;
 }
-function applyImport() {
+function applyImport(quick = false) {
   const I = S.imp, an = I.an; const cells = computeImportCells();
   let c, snap = null, created = false;
   if (I.target === 'new') {
-    const name = (I.newName || '').trim(); if (!name) { toast('Name the new class', {warn: true}); return; }
-    if (DB.classes.some(x => normN(x.name) === normN(name))) { toast('A class with that name already exists', {warn: true}); return; }
+    const name = (I.newName || '').trim(); if (!name) { toast('Name the new class', {warn: true}); return false; }
+    if (DB.classes.some(x => normN(x.name) === normN(name))) { toast('A class with that name already exists', {warn: true}); return false; }
     snapshot('before', `Before importing ${an.fname}`);
     c = newClass(name); created = true;
-  } else { c = DB.classes.find(x => x.id === I.target); snap = JSON.stringify(c); snapshot('before', `Before importing ${an.fname} into ${c.name}`); }
+  } else { c = impClass(I); snap = JSON.stringify(c); snapshot('before', `Before importing ${an.fname} into ${c.name}`); }
   const beforeImp = snap ? JSON.parse(snap) : null;
-  const now = Date.now();
+  const now = Date.now(); let nSkip = 0, nAdded = 0;
   const sidFor = an.students.map((f, ri) => {
-    const id = I.target === 'new' ? null : I.match[ri];
+    const id = I.target === 'new' ? null : sidOf(I, ri);
     if (id) { const s = stuById(c, id); for (const k of ['username', 'orgId', 'email', 'first', 'last']) if (!s[k] && f[k]) s[k] = f[k]; return id; }
-    if (!I.addNew) return null;
-    const s = {id: uid(), dropped: false, ...f}; c.students.push(s); return s.id;
+    if (!rowAdd(I, ri) || !(f.first || f.last || f.username || f.email)) { nSkip++; return null; }
+    const s = {id: uid(), dropped: false, ...f}; c.students.push(s); nAdded++; return s.id;
   });
   sortStudents(c);
   const iidFor = new Map(); let nItems = 0;
   for (const p of I.items) {
     if (!p.include) continue;
     let it = p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    if (!it) { it = {id: uid(), name: p.col.base, cat: autoCat(p.col.base), type: p.col.type, max: p.col.type === 'num' ? (p.col.max || 100) : null, created: now, exportedAt: now}; c.items.push(it); nItems++; }
-    it.bsHeader = p.col.header; it.bsName = p.col.base;
+    if (!it) { it = {id: uid(), name: p.col.base, cat: autoCat(p.col.base), type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
+    if (p.col.bs) { it.bsHeader = p.col.header; it.bsName = p.col.base; }
     iidFor.set(p.col.i, it.id);
   }
   syncCats(c);
+  // Grades from a Brightspace export are already in Brightspace; grades from any other file still need exporting.
   let nFill = 0, nBs = 0;
-  for (const f of cells.fills) { const sid = sidFor[f.ri]; const iid = iidFor.get(f.p.col.i); if (!sid || !iid) continue; setRaw(c, sid, iid, f.v); nFill++; }
-  for (const x of cells.conflicts) if ((I.choice.get(x.key) || 'app') === 'bs') { setRaw(c, x.sid, x.iid, x.bs); setMod(c, x.sid, x.iid, 0); nBs++; }
+  for (const f of cells.fills) { const sid = sidFor[f.ri]; const iid = iidFor.get(f.p.col.i); if (!sid || !iid) continue; setRaw(c, sid, iid, f.v); setMod(c, sid, iid, f.p.col.bs ? 0 : now); nFill++; }
+  for (const x of cells.conflicts) if ((I.choice.get(x.key) || 'app') === 'bs') { setRaw(c, x.sid, x.iid, x.bs); setMod(c, x.sid, x.iid, x.p.col.bs ? 0 : now); nBs++; }
   logDiff(c, beforeImp, 'import', `Import: ${an.fname}`);
+  const switched = DB.cur !== c.id;
   DB.cur = c.id; DB.editsSinceBackup++;
-  S.imp = null; save(); loadUI(); renderAll(); setView('grades');
-  toast(`Imported into ${c.name}: ${plural(nFill, 'grade')} filled${nBs ? `, ${nBs} replaced` : ''}${nItems ? `, ${plural(nItems, 'new item')}` : ''}`, {action: {label: 'Undo import', fn: () => {
+  S.imp = null; save(); if (switched) loadUI(); renderAll();
+  // stay on the current tab; on Enter grades, jump to the imported item (clearing filters that would hide it)
+  if (S.view === 'grades' && iidFor.size >= 1) {
+    const iid = [...iidFor.values()][0], it = itemById(c, iid);
+    if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+    if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
+    S.act.iid = iid; renderFilterUI(); renderGrid(); paintActive();
+  }
+  toast(`${quick ? 'Imported ' + an.fname + ' into ' + c.name : 'Imported into ' + c.name}: ${plural(nFill, 'grade')} filled${nBs ? `, ${nBs} replaced` : ''}${nItems ? `, ${plural(nItems, 'new item')}` : ''}${nAdded && !created ? `, ${plural(nAdded, 'new student')} added` : ''}${nSkip ? `, ${plural(nSkip, 'unmatched row')} skipped` : ''}`, {action: {label: 'Undo import', fn: () => {
     if (created) { DB.classes = DB.classes.filter(x => x.id !== c.id); DB.cur = DB.classes[0]?.id || null; save(); loadUI(); renderAll(); toast('Import undone'); }
     else restoreClassSnap(snap, `Undo import: ${an.fname}`);
   }}});
+  return true;
+}
+/* The import preview is an overlay over whatever tab is open. */
+let impDlg = null;
+function paintImport() {
+  if (!impDlg || !S.imp) return;
+  const b = $('.dlg-b', impDlg), st = b.scrollTop;
+  b.innerHTML = renderImportCard(); b.scrollTop = st;
+}
+function importDialog() {
+  if (impDlg) impDlg.close();
+  if (S.editing) commitEdit(0, 0, true);
+  openDialog({title: `Import preview: ${S.imp.an.fname}`, wide: 1060, body: '',
+    buttons: [{label: 'Cancel'}, {label: 'Import', primary: true, onClick: () => applyImport()}],
+    onOpen: d => {
+      impDlg = d; paintImport();
+      const b = $('.dlg-b', d);
+      b.addEventListener('click', e => {
+        const x = e.target.closest('[data-imp]'); if (!x) return;
+        if (x.dataset.imp === 'allapp' || x.dataset.imp === 'allbs') { for (const c of S.imp._cells.conflicts) S.imp.choice.set(c.key, x.dataset.imp === 'allapp' ? 'app' : 'bs'); paintImport(); }
+      });
+      b.addEventListener('change', e => {
+        const t = e.target, I = S.imp; if (!I) return;
+        if (t.id === 'impTarget') { I.target = t.value; I.choice = new Map(); planImport(); paintImport(); }
+        else if (t.id === 'impNewName') I.newName = t.value;
+        else if (t.dataset.fix != null) { const v = t.value; I.rowFix[+t.dataset.fix] = v.startsWith('m:') ? {mode: 'match', sid: v.slice(2)} : {mode: v}; paintImport(); }
+        else if (t.dataset.inc != null) { I.items[+t.dataset.inc].include = t.checked; paintImport(); }
+        else if (t.dataset.map != null) { I.items[+t.dataset.map].mapTo = t.value; paintImport(); }
+        else if (t.dataset.cf != null) I.choice.set(t.dataset.cf, t.value);
+        else if (t.dataset.near != null) { I.near[+t.dataset.near].on = t.checked; paintImport(); }
+        else if (t.dataset.max != null) I.items[+t.dataset.max].max = Math.max(0.01, +t.value || 100);
+      });
+      b.addEventListener('input', e => { if (e.target.id === 'impNewName' && S.imp) S.imp.newName = e.target.value; });
+    },
+    onClose: () => { impDlg = null; S.imp = null; }});
 }
 
 /* ================= Import & export view ================= */
+function importOptsHTML() {
+  return `<label class="row" style="margin-top:8px;font-size:13px"><input type="checkbox" class="quickImp" ${DB.ui.quickImport !== false ? 'checked' : ''}> Import right away when nothing needs a decision (every row matches a student, no grade would be overwritten); otherwise show a preview. Undo is always offered.</label>
+     <details style="margin-top:8px"><summary class="muted" style="font-size:12.5px">File format</summary><div class="dim" style="font-size:12.5px;margin:6px 0 0">
+       <p style="margin:0 0 6px"><b>Brightspace:</b> Grades → Export. Choose Username (and Org Defined ID if you use it), Last Name, First Name and Email, select the grade items, then Export to CSV. Points and Text items are imported; Pass/Fail, formula and final-grade columns are skipped.</p>
+       <p style="margin:0 0 6px"><b>Your own file</b> (Excel “Save as CSV” works): one row per student, in any order. Students are recognized by a column named Username, Email, ID (or Student ID / OrgDefinedId), Name (“Last, First” or “First Last”), or Last Name + First Name. Every other column is a grade item; a column whose name matches an item fills that item, otherwise a new item is created. Put the maximum in the header to set it: <code>Quiz 4 (/10)</code>, <code>Quiz 4 (out of 10)</code> or <code>Quiz 4 /10</code>. Numbers become points, EX means excused, and text becomes a comment item. Blank cells are ignored.</p>
+       <p style="margin:0">Example: <code>Last Name,First Name,Quiz 4 (/10)</code> then <code>Galletón,Tomás,9</code></p></div></details>`;
+}
+/* ⌘I / Ctrl+I: an Import overlay over any tab (drop a file on it or choose one). */
+let impPickDlg = null;
+function importPicker() {
+  if (impPickDlg) return;
+  if (S.editing) commitEdit(0, 0, true);
+  const c = cls();
+  openDialog({title: 'Import grades', wide: 760,
+    body: `<div class="drop" id="impDrop" style="padding:30px">Drop a CSV here, or <button class="btn primary" data-imp="choose">Choose CSV…</button><div class="dim" style="font-size:12.5px;margin-top:8px">${c ? `Rows are matched to students in <b>${esc(c.name)}</b> (or the class they belong to)` : 'Creates a new class from the file'}; their order doesn't matter.</div></div>
+      ${importOptsHTML()}`,
+    buttons: [{label: 'Close', primary: true}],
+    onOpen: d => {
+      impPickDlg = d;
+      d.addEventListener('click', e => { if (e.target.closest('[data-imp=choose]')) $('#csvFile').click(); });
+      d.addEventListener('change', e => { if (e.target.classList.contains('quickImp')) { DB.ui.quickImport = e.target.checked; save(); } });
+      const dz = $('#impDrop', d);
+      dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; });
+      dz.addEventListener('dragleave', () => { dz.style.borderColor = ''; });
+      $('[data-imp=choose]', d).focus();
+    },
+    onClose: () => { impPickDlg = null; }});
+}
 function renderBS() {
   const v = $('#v-bs'); const c = cls();
   let h = '<div class="cards">';
-  if (S.imp) h += renderImportCard();
   h += c ? renderExportCard(c) : `<div class="card full"><h2>Export for Brightspace</h2><p class="sub">Create or import a class first.</p></div>`;
-  h += `<div class="card full"><div class="row"><h2 style="margin:0">Import from Brightspace</h2><button class="btn small" data-imp="choose">Choose CSV…</button><span class="muted" style="font-size:12.5px">or drop a CSV anywhere on the page. You'll see a preview, and choose for any grade that differs, before anything changes.</span></div>
-     <details style="margin-top:8px"><summary class="muted" style="font-size:12.5px">How to export from Brightspace</summary><p class="dim" style="font-size:12.5px;margin:6px 0 0">In Brightspace: Grades → Export. Choose <b>Username</b> (and Org Defined ID if you use it), Last Name, First Name and Email, select the grade items, then Export to CSV. Points items (Numeric) and Text items are imported; Pass/Fail, formula, calculated and final-grade columns are skipped.</p></details></div>`;
+  h += `<div class="card full"><div class="row"><h2 style="margin:0">Import grades</h2><button class="btn small" data-imp="choose">Choose CSV…</button><span class="muted" style="font-size:12.5px">or drop a CSV anywhere on the page, or press <kbd>${CMD}I</kbd> from any tab: a Brightspace export or any file with a student column (Username, Email, ID or Name) and grade columns, in any row order.</span></div>
+     ${importOptsHTML()}</div>`;
   h += '</div>';
   v.innerHTML = h;
 }
@@ -2455,26 +2627,13 @@ function exportDialog() {
 $('#v-bs').addEventListener('click', e => {
   if (expClick(e)) return;
   const b = e.target.closest('[data-imp]'); if (!b) return;
-  const a = b.dataset.imp;
-  if (a === 'choose') $('#csvFile').click();
-  else if (a === 'cancel') { S.imp = null; renderBS(); }
-  else if (a === 'apply') applyImport();
-  else if (a === 'allapp' || a === 'allbs') { for (const x of S.imp._cells.conflicts) S.imp.choice.set(x.key, a === 'allapp' ? 'app' : 'bs'); renderBS(); }
+  if (b.dataset.imp === 'choose') $('#csvFile').click();
 });
 $('#v-bs').addEventListener('change', e => {
   if (expChange(e)) return;
-  const t = e.target;
-  if (t.id === 'impTarget') { S.imp.target = t.value; S.imp.choice = new Map(); planImport(); renderBS(); }
-  else if (t.id === 'impNewName') S.imp.newName = t.value;
-  else if (t.id === 'impAddNew') { S.imp.addNew = t.checked; renderBS(); }
-  else if (t.dataset.inc != null) { S.imp.items[+t.dataset.inc].include = t.checked; renderBS(); }
-  else if (t.dataset.map != null) { S.imp.items[+t.dataset.map].mapTo = t.value; renderBS(); }
-  else if (t.dataset.cf != null) S.imp.choice.set(t.dataset.cf, t.value);
+  if (e.target.classList.contains('quickImp')) { DB.ui.quickImport = e.target.checked; save(); }
 });
-$('#v-bs').addEventListener('input', e => {
-  if (expInput(e)) return;
-  if (e.target.id === 'impNewName') S.imp.newName = e.target.value;
-});
+$('#v-bs').addEventListener('input', e => { expInput(e); });
 $('#csvFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) startImport(await f.text(), f.name); });
 
 /* ================= Manage data view ================= */
@@ -2730,7 +2889,7 @@ document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault()
 document.addEventListener('drop', async e => {
   if (!hasFiles(e)) return; e.preventDefault(); dragN = 0; $('#dropOverlay').classList.remove('on');
   const f = e.dataTransfer.files[0]; if (!f) return;
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]') && !impPickDlg) return;
   const text = await f.text();
   if (/\.json$/i.test(f.name) || /^\s*\{/.test(text)) restoreFile(text, f.name); else startImport(text, f.name);
 });
@@ -2757,6 +2916,7 @@ function keysDialog() {
     ${r(`<kbd>${CMD}${isMac ? '⇧' : 'Shift+'}Z</kbd> <kbd>${CMD}Y</kbd>`, 'Redo')}
     ${r(`<kbd>${CMD}S</kbd>`, 'Download a backup')}
     ${r(`<kbd>${CMD}B</kbd>`, 'Export for Brightspace (opens over any tab; press again or Esc to close)')}
+    ${r(`<kbd>${CMD}I</kbd>`, 'Import grades from a CSV (opens over any tab; you can also drop a file anywhere)')}
     ${r('<kbd>Esc</kbd> in a pop-up', 'Close it (a search box with text is cleared first)')}
     ${r(`<kbd>${ALT}1</kbd>–<kbd>6</kbd>`, 'Switch tabs')}
     ${r(`<kbd>${ALT}C</kbd>`, 'Jump to the Class menu')}
