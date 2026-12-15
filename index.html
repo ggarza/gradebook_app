@@ -102,6 +102,7 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .cellin{width:100%;height:100%;border:0!important;border-radius:0!important;background:#0b1a33!important;padding:0 8px!important;text-align:inherit;box-shadow:none!important}
 .grid td.emptyrow{text-align:left;color:var(--muted);padding:18px;height:auto;white-space:normal;position:sticky;left:0}
 .arrow{color:var(--accent);margin-left:4px;font-size:11px}
+.arrow-l{margin-left:3px;font-size:10.5px;font-weight:400}
 .statusbar{display:flex;gap:6px 14px;align-items:center;padding:8px 2px 10px;color:var(--muted);font-size:12.5px;flex-wrap:wrap}
 .legend{display:inline-flex;align-items:center;gap:5px}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line2)}
@@ -876,7 +877,7 @@ function computeVis() {
   const ws = fold(S.stuQ).split(/\s+/).filter(Boolean);
   if (ws.length) stu = stu.filter(s => { const h = fold([s.first, s.last, s.username, s.email, s.orgId].join(' ')); return ws.every(w => h.includes(w)); });
   if (S.missing) { if (itemById(c, S.missing)) stu = stu.filter(s => getG(c, s.id, S.missing) === ''); else S.missing = ''; }
-  S.sort = S.sort.filter(k => ['name', 'avg', 'course'].includes(k.key) || itemById(c, k.key));
+  S.sort = S.sort.filter(k => ['name', 'first', 'avg', 'course'].includes(k.key) || itemById(c, k.key));
   if (S.sort.length) {
     const idx = new Map(c.students.map((s, i) => [s.id, i]));
     stu.sort((a, b) => { for (const k of S.sort) { const r = cmpBy(c, k.key, a, b, items) * k.dir; if (r) return r; } return idx.get(a.id) - idx.get(b.id); });
@@ -886,6 +887,7 @@ function computeVis() {
 const numVal = v => v === '' ? -2 : v === 'EX' ? -1 : +v;
 function cmpBy(c, key, a, b, items) {
   if (key === 'name') return cmpName(a, b);
+  if (key === 'first') { const x = a.first || sortName(a)[0], y = b.first || sortName(b)[0]; return natCmp(x, y) || cmpName(a, b); }
   if (key === 'avg') { const x = gridAvg(c, a.id, items), y = gridAvg(c, b.id, items); return (x ?? -1) - (y ?? -1); }
   if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
   const it = itemById(c, key); const x = getG(c, a.id, key), y = getG(c, b.id, key);
@@ -893,8 +895,9 @@ function cmpBy(c, key, a, b, items) {
   if (x === '' && y !== '') return -1; if (y === '' && x !== '') return 1; return natCmp(x, y);
 }
 function arrowFor(key) {
-  const i = S.sort.findIndex(k => k.key === key); if (i < 0) return '';
-  return `<span class="arrow">${S.sort[i].dir > 0 ? '▲' : '▼'}${S.sort.length > 1 ? (i ? '²' : '¹') : ''}</span>`;
+  const i = S.sort.findIndex(k => sortCol(k.key) === key); if (i < 0) return '';
+  const k = S.sort[i], lbl = key === 'name' ? `<span class="arrow-l">${k.key === 'first' ? 'first' : 'last'}</span>` : '';
+  return `<span class="arrow">${k.dir > 0 ? '▲' : '▼'}${S.sort.length > 1 ? (i ? '²' : '¹') : ''}${lbl}</span>`;
 }
 function thItem(c, it) {
   const st = itemStats(c, it);
@@ -951,7 +954,7 @@ function renderGrid() {
   g.style.width = width + 'px';
   const wk = weighted(c).length;
   let h = `<colgroup><col style="width:${W.stu}px"><col style="width:${W.avg}px"><col style="width:${W.crs}px">` + items.map(it => `<col style="width:${it.type === 'num' ? W.num : W.text}px">`).join('') + '</colgroup>';
-  h += `<thead><tr><th class="stu" data-key="name" title="Click to sort by last name. Click a student's name to open their summary.">Student${arrowFor('name')}<div class="imeta">${stu.length} shown</div></th>
+  h += `<thead><tr><th class="stu" data-key="name" title="Click to sort: last name A–Z, last name Z–A, first name A–Z, first name Z–A, then back to the class order. Click a student's name to open their summary.">Student${arrowFor('name')}<div class="imeta">${stu.length} shown</div></th>
     <th class="avg" data-key="avg" title="Average of the points items shown: points earned ÷ points possible, ${S.avgZero ? 'with missing items counted as 0 (once anyone has a score on them; EX never counts)' : 'counting only items with a score'}. Click to sort.">Avg %${arrowFor('avg')}<div class="imeta"><button type="button" class="avgz ${S.avgZero ? 'on' : ''}" data-avgzero aria-pressed="${!!S.avgZero}" title="${S.avgZero ? 'Missing items count as 0. Click to count only scored items.' : 'Only scored items count. Click to count missing items as 0.'}">${S.avgZero ? 'missing = 0' : 'scored only'}</button></div></th>
     <th class="crs" data-key="course" title="${wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
     + items.map(it => thItem(c, it)).join('') + '</tr></thead><tbody>';
@@ -1132,16 +1135,22 @@ function noteDialog(sid, iid) {
       t.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); d.querySelector('.btn.primary').click(); } }); }});
 }
 
+/* The Student column sorts four ways (last name A–Z, Z–A, first name A–Z, Z–A, then off); other columns ascending, descending, off. */
+const sortCol = k => k === 'first' ? 'name' : k;
+const NAME_CYCLE = [['name', 1], ['name', -1], ['first', 1], ['first', -1]];
+function nextSort(col, cur) {
+  if (col === 'name') { const i = cur ? NAME_CYCLE.findIndex(([k, d]) => k === cur.key && d === cur.dir) : -1; const n = NAME_CYCLE[i + 1]; return n ? {key: n[0], dir: n[1]} : null; }
+  return !cur ? {key: col, dir: 1} : cur.dir > 0 ? {key: col, dir: -1} : null;
+}
 function headerClick(key, shift) {
-  const s = S.sort;
-  if (shift) {
-    if (!s.length) S.sort = [{key, dir: 1}];
-    else if (s[0].key === key) return;
-    else if (s[1] && s[1].key === key) { if (s[1].dir > 0) s[1].dir = -1; else s.splice(1, 1); }
-    else s[1] = {key, dir: 1};
+  const col = sortCol(key), s = S.sort;
+  if (shift && s.length) {
+    if (sortCol(s[0].key) === col) return;
+    const nx = nextSort(col, s[1] && sortCol(s[1].key) === col ? s[1] : null);
+    if (nx) s[1] = nx; else s.splice(1, 1);
   } else {
-    if (s[0] && s[0].key === key) { if (s[0].dir > 0) s[0].dir = -1; else S.sort = []; }
-    else S.sort = [{key, dir: 1}];
+    const cur = s[0] && sortCol(s[0].key) === col ? s[0] : null, nx = nextSort(col, cur);
+    if (cur) { if (nx) s[0] = nx; else S.sort = []; } else S.sort = [nx];
   }
   renderGrid(); focusGrid();
 }
@@ -3196,6 +3205,7 @@ function keysDialog() {
     ${r(`<kbd>${ALT}1</kbd>–<kbd>6</kbd>`, 'Switch tabs')}
     ${r(`<kbd>${ALT}C</kbd>`, 'Jump to the Class menu')}
     ${r('Click a column header', 'Sort; click again to reverse, a third time to clear. <kbd>Shift</kbd>+click adds a second sort.')}
+    ${r('Click the Student header', 'Last name A–Z, Z–A, then first name A–Z, Z–A, then clear')}
     ${r('Click a student\'s name', 'Their summary')}
     ${r('Double-click a header', 'Edit that grade item')}
     ${r('Drag <b>⠿</b> in Set up class', 'Reorder grade items. With ⠿ focused, <kbd>↑</kbd><kbd>↓</kbd> move one place, <kbd>Home</kbd> <kbd>End</kbd> to the first/last. <kbd>Shift</kbd>+click ↑/↓ moves to the top/bottom.')}

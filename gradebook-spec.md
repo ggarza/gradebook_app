@@ -76,7 +76,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 - **Fixed column widths** that never shift when filtering.
 - **Cell marks:** amber background = changed this session; blue dot = changed since last export; amber triangle = note; amber number = over the maximum; italic EX = excused.
 - **Filters:** Find student (`/`), Find items (`\`, commas = or), category chips, Only missing [item], Show dropped, Clear filters.
-- **Sorting:** click a header (ascending, descending, clear); Shift+click adds a second sort; Course is sortable. Rows stay put while editing; a **Re-sort** button (Alt+R) appears when edits have made the order stale.
+- **Sorting:** click a header (ascending, descending, clear); the Student header cycles four ways: last name A–Z, last name Z–A, first name A–Z, first name Z–A, then clear (the arrow says “last” or “first”); Shift+click adds a second sort; Course is sortable. Rows stay put while editing; a **Re-sort** button (Alt+R) appears when edits have made the order stale.
 - **Editing:** type a number (or EX); Enter saves and moves down, Shift+Enter up, Tab right, Esc cancels; Delete clears.
 - **Notes:** N (Alt+N on comment items) or the 📝 Note button opens the note for the selected cell. Undoable.
 - **Summary:** click a student's name, press I (Alt+I), or use the Summary button.
