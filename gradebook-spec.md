@@ -108,7 +108,8 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 ## Set up class
 
 - **Course grade card:** category table (name, weight %, drop lowest, combine by, item count, remove when unused), running total (green at 100%, amber otherwise, with an explanation), **＋ Add category**. Renaming a category renames it on its items. Letter cutoffs, passing grade, at-risk rules and the Watch margin. Changes re-render without losing the field Tab moved to.
-- **Grade items card:** order (↑/↓), name, category, type, out of, graded · average, Brightspace status, Edit. Add/edit dialog with numbered series (Quiz 1 … Quiz 10), type locked once graded, Brightspace link with Unlink, Delete (to Recently deleted, with Undo).
+- **Grade items card:** order, name, category, type, out of, graded · average, Brightspace status, Edit. Add/edit dialog with numbered series (Quiz 1 … Quiz 10), type locked once graded, Brightspace link with Unlink, Delete (to Recently deleted, with Undo).
+- **Reordering items:** drag the ⠿ grip (mouse or touch; the list scrolls near its edges, Esc cancels). ↑/↓ move one place; Shift+click moves to the top/bottom. With the grip focused, ↑/↓ move one place and Home/End move to the first/last place. The list keeps its scroll position, and the moved item stays in view and focused. **Arrange…** sorts the whole list at once (by category then name, by category keeping the order within each, by name, or reversed; category order follows the Course grade card) and shows a toast with Undo.
 - **Students card:** name, username, ID, email, dropped date; Summary, Edit, Drop/Restore; **＋ Add student**; **Check for drops…**; Delete permanently (inside Edit; to Recently deleted, with Undo). Usernames unique; emails validated.
 
 ### Check for drops
