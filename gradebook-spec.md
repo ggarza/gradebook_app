@@ -65,7 +65,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 ## Layout
 
 1. **Header:** app name; **Class** menu (alphabetical, plus "Rename or manage classes…"); **＋ New class**; save status ("Saved in this browser · backed up 3 days ago", amber and clickable after a week of changes without a backup; red if saving is paused or failed); **Help**.
-2. **Tabs:** Enter grades · Course grades · Set up class · Send emails · Export & import · Manage data, plus **⌨ Shortcuts ?**.
+2. **Tabs:** Enter grades · Course grades · Review class · Send emails · Set up class · Export & import · Manage data, plus **⌨ Shortcuts ?**.
 3. **Banner** (only when needed): saved data couldn't be read, or the browser has no gradebook but automatic copies exist.
 4. The app reopens on the last tab used, with each class's filters and sort as they were left.
 
@@ -91,6 +91,14 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 - **Revert:** puts the cell back to its value before that change (asks first if it has changed since).
 - **Move…** (grades entered into a cell): pick the right student and/or item. The grade goes there (asks before replacing a value), and the original cell goes back to what it was, unless it has changed since. One undoable step.
 - Reverts and moves are themselves logged and undoable (Ctrl/⌘+Z). Students and items that were removed still show by the name they had.
+
+## Review class
+
+What to act on, in three cards. Dropped students are left out.
+
+- **Needs attention:** students with a reason, most urgent first (at risk, then watch; more missing items, recent low scores and bigger drops rank higher). Each row: name and status pill, course % and letter (tinted), the reasons as a list — the at-risk / watch reasons, **Missing:** the item names (first 4, “+N more”), **Low recent score(s):** scores below passing entered in the last 14 days, **Course grade down N points in 14 days (then → now)** when it fell 3 or more points (the grade 14 days ago is rebuilt from the change history) — and **✉ Email** (opens Send emails with that student selected), **Summary**, **✓ Seen**. Seen hides the student (toast with Undo) until something meaningful changes: their status, the set of missing items, the set of recent low scores, or the drop growing by 5 points; then they come back. “Show N marked seen” lists them dimmed with **Unmark**. **✉ Email these N** selects everyone listed. Seen marks are remembered per class.
+- **Class at a glance:** a histogram of course grades (<50, then 5-point bins up to 95+), bars colored like the grid; average, median, at risk / watch / on track counts, cutoffs and passing grade. **Assignments to look at:** up to 5 flagged items from Check assignments, worst class average first; clicking one opens its column on Enter grades.
+- **Endgame:** for the items still to come (points items nobody has a score on yet, in weighted categories, not retests), what each student needs — the same percentage on every remaining item — to reach each letter, computed with the real weights and drops (search on the score). Columns: Now, Worst (0 on everything left), Best (100%), D, C, B, A (the passing letter marked “(pass)”): ✓ already secured, — out of reach (red under the passing letter), else the % needed, rounded up. Chips choose which remaining items count (remembered per class). A red note counts students who can't reach passing. Sorted by the score needed to pass, highest first. If nothing is left: a note saying so. **Borderline letters:** students within 1 point below a letter cutoff, closest first. Click a student for their summary.
 
 ## Course grades (at-risk view)
 
@@ -185,7 +193,7 @@ If the saved data can't be parsed, it is copied to `gradebook-v1:unreadable` and
 - N / Alt+N note · I / Alt+I summary · H cell history / Alt+H class history · Alt+R re-sort.
 - Ctrl/⌘+Z undo; Ctrl/⌘+Shift+Z or Ctrl+Y redo; Ctrl/⌘+S download a backup; Ctrl/⌘+B export overlay; Ctrl/⌘+I import overlay.
 - Esc closes the top pop-up (dialog, summary, history, ⌘B and ⌘I overlays, import preview), even if focus has left it; in a search box with text, the first Esc clears the search.
-- Alt+1–6 switch tabs; Alt+C Class menu; `?` lists shortcuts.
+- Alt+1–7 switch tabs; Alt+C Class menu; `?` lists shortcuts.
 
 ## Later (not built)
 
