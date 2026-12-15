@@ -2452,7 +2452,8 @@ function applyImport(quick = false) {
   const now = Date.now(); let nSkip = 0, nAdded = 0;
   const sidFor = an.students.map((f, ri) => {
     const id = I.target === 'new' ? null : sidOf(I, ri);
-    if (id) { const s = stuById(c, id); for (const k of ['username', 'orgId', 'email', 'first', 'last']) if (!s[k] && f[k]) s[k] = f[k]; return id; }
+    // fill blanks on a matched student; Username and OrgDefinedId only from a Brightspace export (another app's "ID" or "User" column isn't Brightspace's)
+    if (id) { const s = stuById(c, id); for (const k of an.kind === 'brightspace' ? ['username', 'orgId', 'email', 'first', 'last'] : ['email', 'first', 'last']) if (!s[k] && f[k]) s[k] = f[k]; return id; }
     if (!rowAdd(I, ri) || !(f.first || f.last || f.username || f.email)) { nSkip++; return null; }
     const s = {id: uid(), dropped: false, ...f}; c.students.push(s); nAdded++; return s.id;
   });
@@ -2641,7 +2642,7 @@ function renderExportCard(c, inDialog = false) {
   const hiddenSel = sel.filter(it => !list.includes(it)).length;
   const anyNew = sel.some(it => !it.bsHeader);
   const anyEx = sel.some(it => c.students.some(s => getG(c, s.id, it.id) === 'EX'));
-  const noId = c.students.filter(s => (S.expDropped || !s.dropped) && !s.username && !s.orgId);
+  const noId = c.students.filter(s => (S.expDropped || !s.dropped) && !s.username);
   const nDropped = c.students.filter(s => s.dropped).length;
   const filtered = X.q || X.cats.length || X.status !== 'all';
   return `<div ${inDialog ? '' : 'class="card full" id="expCard"'} data-exproot><div class="row">${inDialog ? `<span class="muted">${CMD}B opens this from any tab</span>` : '<h2 style="margin:0">Export for Brightspace</h2>'}</div><p class="sub" style="margin-top:6px">Download a CSV for Brightspace's Grades → Import. Items with changes since their last export are checked for you. The file lists items in the class's column order, whatever the sort here.</p>
@@ -2656,19 +2657,20 @@ function renderExportCard(c, inDialog = false) {
     <div class="tblwrap" ${inDialog ? 'style="max-height:42vh"' : ''}><table class="list"><thead><tr><th></th>${th('name', 'Item')}${th('cat', 'Category')}${th('graded', 'Graded', 'r')}${th('status', 'Status')}${th('edited', 'Last edited')}${th('when', 'Last exported')}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="muted">No items match these filters.</td></tr>`}</tbody></table></div>
     ${X.sort.key !== expDefSort(inDialog).key ? `<p class="dim" style="font-size:12px;margin:6px 0 0">Click the sorted header again to reverse, a third time to go back to ${inDialog ? 'last edited' : 'column order'}.</p>` : ''}
     ${nDropped ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="expDropped" ${S.expDropped ? 'checked' : ''}> Include ${plural(nDropped, 'dropped student')}</label>` : ''}
-    ${noId.length ? `<div class="note warn">${noId.length} student${noId.length === 1 ? ' has' : 's have'} no Username or OrgDefinedId and will be left out: ${noId.map(s => esc(plainName(s))).join(', ')}.</div>` : ''}
+    ${noId.length ? `<div class="note warn">${noId.length} student${noId.length === 1 ? ' has' : 's have'} no Username and will be left out (add it with Edit in Set up class): ${noId.map(s => esc(plainName(s))).join(', ')}.</div>` : ''}
     ${anyNew ? `<div class="note">Some checked items aren't in Brightspace yet. When importing, check <b>Create new grade item when an unrecognized item is referenced</b>. New items are visible to students right away (<a href="https://www.torontomu.ca/courses/instructors/tutorials/grades/grades-export-import/" target="_blank" rel="noopener">details</a>).</div>` : ''}
     ${anyEx ? `<div class="note">Excused (EX) scores export as blank, so Brightspace leaves those cells as they are. Exempt them in Brightspace if needed.</div>` : ''}
     <div class="note">Brightspace ignores blank cells on import, so a grade can't be erased by exporting a blank. Clear it in Brightspace itself.</div>
     <div class="expbar"><div class="row">${bsLinkHTML(c)}${c.bsImportUrl ? '<button class="btn small ghost" data-exs="setbs" title="Change the Brightspace link">Change link</button>' : ''}<div class="grow"></div><label class="ctl" title="Opens the class's Brightspace import page in a new tab right after the file downloads"><input type="checkbox" id="expOpenBs" ${DB.ui.openBsAfter ? 'checked' : ''}> Open Brightspace import after downloading</label><button class="btn primary" data-exs="go" ${sel.length ? '' : 'disabled'}>Download CSV (${plural(sel.length, 'item')})</button></div>${c.bsImportUrl ? `<p class="dim" style="font-size:12px;margin:6px 0 0">${esc(BG_TIP)}</p>` : ''}</div></div>`;
 }
+/* Username, Email, the grades, End-of-Line Indicator. No OrgDefinedId column: a wrong one makes Brightspace reject the row
+   as "Unrecognized user" even when the Username is right. Students without a Username are left out (the tab warns). */
 function buildExport(c, items, inclDropped) {
-  const stu = c.students.filter(s => (inclDropped || !s.dropped) && (s.username || s.orgId));
-  const useOrg = stu.some(s => s.orgId), useUser = stu.some(s => s.username);
-  const useNames = stu.some(s => s.last || s.first), useEmail = stu.some(s => s.email);
-  const hdr = [...(useOrg ? ['OrgDefinedId'] : []), ...(useUser ? ['Username'] : []), ...(useNames ? ['Last Name', 'First Name'] : []), ...(useEmail ? ['Email'] : []), ...items.map(exportHeader), 'End-of-Line Indicator'];
+  const stu = c.students.filter(s => (inclDropped || !s.dropped) && s.username);
+  const useEmail = stu.some(s => s.email);
+  const hdr = ['Username', ...(useEmail ? ['Email'] : []), ...items.map(exportHeader), 'End-of-Line Indicator'];
   const lines = [csvLine(hdr)];
-  for (const s of stu) lines.push(csvLine([...(useOrg ? [s.orgId || ''] : []), ...(useUser ? [s.username || ''] : []), ...(useNames ? [s.last || '', s.first || ''] : []), ...(useEmail ? [s.email || ''] : []), ...items.map(it => { const v = getG(c, s.id, it.id); return v === 'EX' ? '' : v; }), '#']));
+  for (const s of stu) lines.push(csvLine([s.username, ...(useEmail ? [s.email || ''] : []), ...items.map(it => { const v = getG(c, s.id, it.id); return v === 'EX' ? '' : v; }), '#']));
   return {text: lines.join('\r\n') + '\r\n', n: stu.length};
 }
 function doExport() {
