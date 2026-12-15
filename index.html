@@ -1453,7 +1453,16 @@ function renderCourse() {
   const ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
   const examCol = G.risk.exam && G.risk.examCat && !wk.some(k => k.name === G.risk.examCat);
   const lowest = r => { const cs = r.cats.filter(x => x.pct != null); if (!cs.length) return ''; const m = cs.reduce((a, b) => b.pct < a.pct ? b : a); return `${esc(m.k.name)} ${fmtPct(m.pct)}`; };
-  v.innerHTML = `<div class="cards stack" style="max-width:1500px">
+  const med = median(pcts), look = assignRows(c, CG).filter(r => r.flags.length && !r.rt).sort((a, b) => (a.mean ?? 1e9) - (b.mean ?? 1e9)).slice(0, 5);
+  const glance = `<div class="card"><div class="row"><h2>Class at a glance</h2><span class="muted">${plural(act.length, 'student')}</span></div>
+    <div class="two" style="gap:20px">
+      <div><h3 style="margin-top:4px">Course grades</h3>${histHTML(c, pcts, 'student')}
+        <p class="dim" style="font-size:12.5px;margin:8px 0 0">Average ${fmtPct(classAvg)} · median ${fmtPct(med)} · <span class="bad">${counts.risk} at risk</span> · <span class="warn">${counts.watch} watch</span> · ${counts.ok} on track. Cutoffs: ${LETTERS.map(l => `${l} ${+G.cut[l]}`).join(', ')}; passing ${esc(G.pass)} (${pass}%).</p></div>
+      <div><h3 style="margin-top:4px">Assignments to look at</h3>
+        ${look.length ? `<table class="list"><tbody>${look.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b></td><td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}</tbody></table>
+          <p class="dim" style="font-size:12.5px;margin:6px 0 0">Worst class average first. Full list: Check assignments, below.</p>` : '<p class="muted">No assignment stands out.</p>'}</div>
+    </div></div>`;
+  v.innerHTML = `<div class="cards stack" style="max-width:1500px">${glance}
    <div class="card">
     <div class="row"><h2>Course grades</h2><span class="muted">${esc(c.name)}</span></div>
     ${wk.length ? `<p class="sub">Weighted: ${wk.map(k => `${esc(k.name)} ${+k.weight}%${+k.drop ? ` (drop ${k.drop})` : ''}`).join(' · ')}${G.cats.some(k => !(+k.weight) && c.items.some(it => it.cat === k.name && it.type === 'num')) ? ' · <span class="warn">some categories have no weight and don\'t count</span>' : ''}. Passing: ${esc(G.pass)} (${pass}%). Blank items count as 0 once a classmate has a score on them; EX doesn't count.</p>`
@@ -1491,6 +1500,15 @@ function renderCourse() {
 }
 /* Color key shared by the heatmap and the assignment check. */
 const HEAT_KEY = c => `Colors: <span class="ok">A</span> · <span style="color:var(--accent)">B</span> · <span class="warn">within ${+c.grading.risk.margin || 0} points of passing</span> · <span class="bad">below passing (${passPct(c)}%)</span>.`;
+/* Histogram of percentages: <50, then 5-point bins up to 95+ (above the maximum counts as 95+), bars colored like the grid. */
+function histHTML(c, pcts, what) {
+  const bins = Array.from({length: 11}, (_, i) => ({lo: i === 0 ? 0 : 45 + i * 5, hi: i === 0 ? 50 : 50 + i * 5, n: 0}));
+  for (const p of pcts) { const b = p < 50 ? bins[0] : bins[Math.min(10, Math.floor((p - 50) / 5) + 1)]; b.n++; }
+  const maxN = Math.max(1, ...bins.map(b => b.n));
+  return `<div class="hist">${bins.map(b => `<div title="${b.lo === 0 ? 'Below 50%' : b.hi > 100 ? '95% and up' : `${b.lo}–${b.hi}%`}: ${plural(b.n, what)}">${b.n ? `<span>${b.n}</span>` : ''}<i class="${gradeCls(c, Math.min(b.hi, 100) - 0.01)}" style="height:${Math.round(b.n / maxN * 80)}px"></i></div>`).join('')}</div>
+    <div class="hist-x">${bins.map(b => `<span>${b.lo === 0 ? '<50' : b.lo}</span>`).join('')}</div>`;
+}
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 /* ---- assignment check ---- */
 /* Every graded points item (anyone has a score): class average, how many are missing, how many scored below passing, flags. */
 function assignRows(c, CG) {

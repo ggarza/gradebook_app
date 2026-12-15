@@ -105,6 +105,7 @@ What to act on, in three cards. Dropped students are left out.
 
 ## Course grades (at-risk view)
 
+- **Class at a glance** (top card): a histogram of course grades (<50, then 5-point bins up to 95+), bars colored like the grid; average, median, at risk / watch / on track counts, cutoffs and passing grade. **Assignments to look at:** up to 5 flagged items from Check assignments, worst class average first; clicking one opens its column on Enter grades.
 - **Stat tiles:** students, class average course %, At risk, Watch, On track, letter-grade distribution bars.
 - A line describing the weighting (or a warning that weights aren't set), passing grade and the blank/EX rule.
 - **Filters:** Find student, chips All / At risk / Watch / On track (with counts).
