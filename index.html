@@ -185,6 +185,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .seg label+label,.seg button+button{border-left:1px solid var(--line2)}
 .seg input{display:none}
 .seg label:has(input:checked),.seg button.on{background:rgba(91,157,255,.2);color:#fff}
+/* The app's own tooltip (see Tooltips in UI helpers): quick, and anywhere over the element. */
+.tipbox{position:fixed;z-index:70;max-width:380px;background:#232a37;color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font-size:12.5px;line-height:1.4;white-space:pre-line;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;transition:opacity .08s;margin:0;inset:auto}
+.tipbox.on{opacity:1}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);opacity:0;pointer-events:none;background:#232a37;border:1px solid var(--line2);padding:10px 14px;border-radius:10px;display:flex;gap:12px;align-items:center;transition:.18s;max-width:86vw;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 .toast.on{opacity:1;transform:translateX(-50%);pointer-events:auto}
 .toast.warn{border-color:#7a5f17;background:#2b2412}
@@ -720,6 +723,38 @@ function saveUI() {
 }
 
 /* ================= UI helpers ================= */
+/* ---- tooltips ---- */
+/* The browser's own tooltips are slow and vanish when the mouse moves, so the app shows its own: after a short pause anywhere
+   over an element with title="" (a whole cell, not just its text), following the cursor. The title moves to data-tip on hover so
+   both don't show; code can keep setting .title, and the next hover picks it up. Inside a dialog it's shown in that dialog's layer. */
+const tipBox = document.createElement('div'); tipBox.className = 'tipbox'; tipBox.setAttribute('role', 'tooltip');
+let tipEl = null, tipT = null, tipXY = [0, 0];
+function tipOf(el) { if (el.hasAttribute('title')) { const t = el.getAttribute('title'); el.removeAttribute('title'); if (t) el.dataset.tip = t; else delete el.dataset.tip; } return el.dataset.tip || ''; }
+function placeTip() {
+  const [x, y] = tipXY, r = tipBox.getBoundingClientRect(), pad = 8;
+  let left = x + 14, top = y + 18;
+  if (left + r.width > innerWidth - pad) left = Math.max(pad, innerWidth - r.width - pad);
+  if (top + r.height > innerHeight - pad) top = Math.max(pad, y - r.height - 10);
+  tipBox.style.left = left + 'px'; tipBox.style.top = top + 'px';
+}
+function hideTip() { clearTimeout(tipT); tipT = null; tipEl = null; tipBox.classList.remove('on'); }
+document.addEventListener('mouseover', e => {
+  const el = e.target.closest?.('[title],[data-tip]');
+  if (el === tipEl) return;
+  hideTip(); if (!el) return;
+  const t = tipOf(el); if (!t) return;
+  tipEl = el; tipXY = [e.clientX, e.clientY];
+  tipT = setTimeout(() => {
+    if (tipEl !== el || !el.isConnected) return;
+    const host = el.closest('dialog[open]') || document.body; if (tipBox.parentElement !== host) host.appendChild(tipBox);
+    tipBox.textContent = tipOf(el); tipBox.classList.add('on'); placeTip();
+  }, 250);
+});
+document.addEventListener('mousemove', e => { if (!tipEl) return; tipXY = [e.clientX, e.clientY]; if (tipBox.classList.contains('on')) placeTip(); });
+document.addEventListener('mouseout', e => { if (tipEl && !tipEl.contains(e.relatedTarget)) hideTip(); });
+for (const ev of ['mousedown', 'keydown', 'wheel']) document.addEventListener(ev, hideTip, true);
+document.addEventListener('scroll', hideTip, true);
+
 let toastT;
 function toast(msg, opt = {}) {
   const t = $('#toast');
@@ -1431,7 +1466,7 @@ function renderCourse() {
       ${examCol ? `<th class="sortable r" data-cgs="exam">${esc(G.risk.examCat)}${ar('exam')}</th>` : ''}
       ${wk.length ? '<th>Lowest</th>' : ''}<th>Why</th></tr></thead><tbody>
       ${list.map(s => { const r = res(s); return `<tr class="click" data-sum="${s.id}"><td><b>${fullName(s)}</b></td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td><td><b>${esc(r.letter)}</b></td><td><span class="pill ${r.status}">${STATUS[r.status]}</span></td>
-        <td class="r ${r.missing.length ? 'warn' : ''}">${r.missing.length || ''}</td>
+        <td class="r ${r.missing.length ? 'warn' : ''}" title="${r.missing.length ? 'Missing: ' + esc(r.missing.map(it => it.name).join(', ')) : 'Nothing missing'}">${r.missing.length || ''}</td>
         ${wk.map(k => { const cr = r.cats.find(x => x.k.id === k.id); return `<td class="r ${gradeCls(c, cr?.pct ?? null)}">${fmtPct(cr?.pct)}</td>`; }).join('')}
         ${examCol ? `<td class="r ${gradeCls(c, r.examPct ?? null)}">${fmtPct(r.examPct)}</td>` : ''}${wk.length ? `<td class="muted">${lowest(r)}</td>` : ''}
         <td class="muted" style="font-size:12.5px;white-space:normal">${esc([...r.reasons, ...r.watch].join('; '))}</td></tr>`; }).join('') || `<tr><td colspan="${7 + wk.length}" class="muted">No students here.</td></tr>`}
@@ -1449,11 +1484,11 @@ function assignRows(c, CG) {
   const act = c.students.filter(s => !s.dropped), pass = passPct(c), RT = retestMap(c);
   return c.items.filter(it => it.type === 'num' && (CG.giv.has(it.id) || (retestOrig(c, it) && act.some(s => isScore(getG(c, s.id, it.id)))))).map(it => {
     const st = itemStats(c, it), rt = !!retestOrig(c, it);
-    let miss = 0, low = 0, over = 0, ex = 0;
+    let miss = 0, low = 0, over = 0, ex = 0; const missWho = [];
     for (const s of act) {
       const v = getG(c, s.id, it.id);
       if (v === 'EX') ex++;
-      else if (v === '') { if (!rt && effScore(c, s.id, it, RT).v === '') miss++; }
+      else if (v === '') { if (!rt && effScore(c, s.id, it, RT).v === '') { miss++; missWho.push(plainName(s)); } }
       else { const p = +v / (+it.max || 1) * 100; if (p < pass) low++; if (+v > +it.max) over++; }
     }
     const flags = [];
@@ -1461,7 +1496,7 @@ function assignRows(c, CG) {
     if (miss) flags.push(`${plural(miss, 'student')} missing`);
     if (low && st.n - ex > 0 && low / (st.n - ex) >= .3) flags.push(`${Math.round(low / (st.n - ex) * 100)}% scored below passing`);
     if (over) flags.push(`${plural(over, 'score')} above the maximum`);
-    return {it, rt, mean: st.mean, n: st.n - ex, total: act.length, miss, low, flags};
+    return {it, rt, mean: st.mean, n: st.n - ex, total: act.length, miss, missWho, low, flags};
   });
 }
 function assignCheckHTML(c, CG, u) {
@@ -1475,7 +1510,7 @@ function assignCheckHTML(c, CG, u) {
     ${rows.length ? `<div class="tblwrap"><table class="list"><thead><tr>
       <th class="sortable" data-cgi="name">Item${ar('name')}</th><th>Category</th><th class="sortable r" data-cgi="mean">Class average${ar('mean')}</th><th class="sortable r" data-cgi="n">Graded${ar('n')}</th><th class="sortable r" data-cgi="miss">Missing${ar('miss')}</th><th class="sortable r" data-cgi="low" title="Scores below the passing percentage (${passPct(c)}%)">Below passing${ar('low')}</th><th>Look at</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
-        <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}">${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
+        <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}"${r.miss ? ` title="Missing: ${esc(r.missWho.join(', '))}"` : ''}>${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
         <td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}
       </tbody></table></div><p class="dim" style="font-size:12.5px;margin:8px 0 0">Missing counts blanks that count as 0 (not EX, and not an exam whose retest has a score). Retests are never missing. ${HEAT_KEY(c)}</p>` : '<div class="muted">No graded points items yet.</div>'}</div>`;
 }
