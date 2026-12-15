@@ -72,7 +72,7 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid .crs{position:sticky;z-index:1;background:var(--panel);text-align:right;font-variant-numeric:tabular-nums;left:230px;border-right:2px solid var(--line2)}
 .grid thead th.crs{z-index:3;background:var(--panel2);text-align:right}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
-/* Course colored by the class's own cutoffs: below passing red, close to passing amber, B blue, A green. */
+/* Course and scores colored by the class's own cutoffs (above-max scores keep their own amber): below passing red, close to passing amber, B blue, A green. */
 .grid td.g-a{color:var(--green)}.grid td.g-b{color:var(--accent)}.grid td.g-near{color:var(--amber)}.grid td.g-fail{color:var(--red)}
 .grid td.g-fail{background:linear-gradient(rgba(255,107,107,.10),rgba(255,107,107,.10)),var(--panel)}
 .grid td.g-a .lt,.grid td.g-b .lt,.grid td.g-near .lt,.grid td.g-fail .lt{color:inherit}
@@ -907,6 +907,8 @@ function cellHTML(c, s, it) {
   if (S.orig.has(k) && S.orig.get(k) !== v) cl += ' changed';
   if (getMod(c, s.id, it.id) > (it.exportedAt || 0)) cl += ' unexp';
   if (v === 'EX') { cl += ' ex'; tips.push('Excused: left out of averages'); }
+  // scores are colored like the Course column: by the class's letter cutoffs, passing grade and Watch margin
+  if (it.type === 'num' && isScore(v) && +it.max > 0) cl += ' ' + gradeCls(c, +v / +it.max * 100);
   if (it.type === 'num' && isScore(v) && +v > +it.max) { cl += ' over'; tips.push(`Above the maximum (${it.max})`); }
   if (it.type === 'text' && v) tips.push(v);
   if (note) { cl += ' hasnote'; tips.push('Note: ' + note.text); }
