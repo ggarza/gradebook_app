@@ -72,6 +72,9 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid .crs{position:sticky;z-index:1;background:var(--panel);text-align:right;font-variant-numeric:tabular-nums;left:230px;border-right:2px solid var(--line2)}
 .grid thead th.crs{z-index:3;background:var(--panel2);text-align:right}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
+/* Course grades heatmap and assignment check: the same colors as tinted cells. */
+table.list td.g-a{color:var(--green);background:rgba(62,207,142,.12)}table.list td.g-b{color:var(--accent);background:rgba(91,157,255,.12)}
+table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.list td.g-fail{color:var(--red);background:rgba(255,107,107,.14)}
 /* Course and scores colored by the class's own cutoffs (above-max scores keep their own amber): below passing red, close to passing amber, B blue, A green. */
 .grid td.g-a{color:var(--green)}.grid td.g-b{color:var(--accent)}.grid td.g-near{color:var(--amber)}.grid td.g-fail{color:var(--red)}
 .grid td.g-fail{background:linear-gradient(rgba(255,107,107,.10),rgba(255,107,107,.10)),var(--panel)}
@@ -1351,18 +1354,66 @@ function renderCourse() {
       ${wk.map(k => `<th class="sortable r" data-cgs="${k.id}" title="${esc(k.name)}: ${+k.weight}% of the grade">${esc(k.name)} <span class="dim">${+k.weight}%</span>${ar(k.id)}</th>`).join('')}
       ${examCol ? `<th class="sortable r" data-cgs="exam">${esc(G.risk.examCat)}${ar('exam')}</th>` : ''}
       ${wk.length ? '<th>Lowest</th>' : ''}<th>Why</th></tr></thead><tbody>
-      ${list.map(s => { const r = res(s); return `<tr class="click" data-sum="${s.id}"><td><b>${fullName(s)}</b></td><td class="r">${fmtPct(r.pct)}</td><td><b>${esc(r.letter)}</b></td><td><span class="pill ${r.status}">${STATUS[r.status]}</span></td>
+      ${list.map(s => { const r = res(s); return `<tr class="click" data-sum="${s.id}"><td><b>${fullName(s)}</b></td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td><td><b>${esc(r.letter)}</b></td><td><span class="pill ${r.status}">${STATUS[r.status]}</span></td>
         <td class="r ${r.missing.length ? 'warn' : ''}">${r.missing.length || ''}</td>
-        ${wk.map(k => { const cr = r.cats.find(x => x.k.id === k.id); return `<td class="r ${cr && cr.pct != null && cr.pct < pass ? 'bad' : ''}">${fmtPct(cr?.pct)}</td>`; }).join('')}
-        ${examCol ? `<td class="r">${fmtPct(r.examPct)}</td>` : ''}${wk.length ? `<td class="muted">${lowest(r)}</td>` : ''}
+        ${wk.map(k => { const cr = r.cats.find(x => x.k.id === k.id); return `<td class="r ${gradeCls(c, cr?.pct ?? null)}">${fmtPct(cr?.pct)}</td>`; }).join('')}
+        ${examCol ? `<td class="r ${gradeCls(c, r.examPct ?? null)}">${fmtPct(r.examPct)}</td>` : ''}${wk.length ? `<td class="muted">${lowest(r)}</td>` : ''}
         <td class="muted" style="font-size:12.5px;white-space:normal">${esc([...r.reasons, ...r.watch].join('; '))}</td></tr>`; }).join('') || `<tr><td colspan="${7 + wk.length}" class="muted">No students here.</td></tr>`}
       </tbody></table></div>
-    <p class="dim" style="font-size:12.5px;margin:8px 0 0">Click a student for their summary. Dropped students aren't listed.</p>
-   </div></div>`;
+    <p class="dim" style="font-size:12.5px;margin:8px 0 0">Click a student for their summary. Dropped students aren't listed. ${HEAT_KEY(c)}</p>
+   </div>
+   ${assignCheckHTML(c, CG, u)}</div>`;
   v._list = list.map(s => s.id);
+}
+/* Color key shared by the heatmap and the assignment check. */
+const HEAT_KEY = c => `Colors: <span class="ok">A</span> · <span style="color:var(--accent)">B</span> · <span class="warn">within ${+c.grading.risk.margin || 0} points of passing</span> · <span class="bad">below passing (${passPct(c)}%)</span>.`;
+/* ---- assignment check ---- */
+/* Every graded points item (anyone has a score): class average, how many are missing, how many scored below passing, flags. */
+function assignRows(c, CG) {
+  const act = c.students.filter(s => !s.dropped), pass = passPct(c), RT = retestMap(c);
+  return c.items.filter(it => it.type === 'num' && (CG.giv.has(it.id) || (retestOrig(c, it) && act.some(s => isScore(getG(c, s.id, it.id)))))).map(it => {
+    const st = itemStats(c, it), rt = !!retestOrig(c, it);
+    let miss = 0, low = 0, over = 0, ex = 0;
+    for (const s of act) {
+      const v = getG(c, s.id, it.id);
+      if (v === 'EX') ex++;
+      else if (v === '') { if (!rt && effScore(c, s.id, it, RT).v === '') miss++; }
+      else { const p = +v / (+it.max || 1) * 100; if (p < pass) low++; if (+v > +it.max) over++; }
+    }
+    const flags = [];
+    if (st.mean != null && st.mean < pass) flags.push('class average below passing');
+    if (miss) flags.push(`${plural(miss, 'student')} missing`);
+    if (low && st.n - ex > 0 && low / (st.n - ex) >= .3) flags.push(`${Math.round(low / (st.n - ex) * 100)}% scored below passing`);
+    if (over) flags.push(`${plural(over, 'score')} above the maximum`);
+    return {it, rt, mean: st.mean, n: st.n - ex, total: act.length, miss, low, flags};
+  });
+}
+function assignCheckHTML(c, CG, u) {
+  const rows = assignRows(c, CG); u.cg.isort ||= {key: 'mean', dir: 1};
+  const srt = u.cg.isort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
+  const val = r => srt.key === 'name' ? null : srt.key === 'mean' ? r.mean ?? 1e9 : r[srt.key];
+  rows.sort((a, b) => srt.key === 'name' ? natCmp(a.it.name, b.it.name) * srt.dir : (val(a) - val(b)) * srt.dir || c.items.indexOf(a.it) - c.items.indexOf(b.it));
+  const nFlag = rows.filter(r => r.flags.length).length;
+  return `<div class="card"><div class="row"><h2>Check assignments</h2><span class="muted">${plural(rows.length, 'graded item')}${nFlag ? ` · <span class="warn">${nFlag} to look at</span>` : ''}</span></div>
+    <p class="sub">Every points item someone has a score on, worst class average first. Click an item to open its column in Enter grades.</p>
+    ${rows.length ? `<div class="tblwrap"><table class="list"><thead><tr>
+      <th class="sortable" data-cgi="name">Item${ar('name')}</th><th>Category</th><th class="sortable r" data-cgi="mean">Class average${ar('mean')}</th><th class="sortable r" data-cgi="n">Graded${ar('n')}</th><th class="sortable r" data-cgi="miss">Missing${ar('miss')}</th><th class="sortable r" data-cgi="low" title="Scores below the passing percentage (${passPct(c)}%)">Below passing${ar('low')}</th><th>Look at</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
+        <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}">${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
+        <td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}
+      </tbody></table></div><p class="dim" style="font-size:12.5px;margin:8px 0 0">Missing counts blanks that count as 0 (not EX, and not an exam whose retest has a score). Retests are never missing. ${HEAT_KEY(c)}</p>` : '<div class="muted">No graded points items yet.</div>'}</div>`;
+}
+/* Open an item's column on Enter grades, clearing filters that would hide it. */
+function goToColumn(iid) {
+  const c = cls(), it = itemById(c, iid); if (!it) return;
+  if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+  if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
+  S.act.iid = iid; setView('grades'); renderFilterUI(); renderGrid(); paintActive(); focusGrid();
 }
 $('#v-course').addEventListener('click', e => {
   const c = cls(); const u = cui(); if (!u) return;
+  const ih = e.target.closest('[data-cgi]'); if (ih) { const k = ih.dataset.cgi; if (u.cg.isort?.key === k) u.cg.isort.dir *= -1; else u.cg.isort = {key: k, dir: k === 'name' || k === 'mean' ? 1 : -1}; save(); return renderCourse(); }
+  const gc = e.target.closest('tr[data-gocol]'); if (gc) return goToColumn(gc.dataset.gocol);
   const f = e.target.closest('[data-cgf]'); if (f) { u.cg.filter = f.dataset.cgf; save(); return renderCourse(); }
   const sh = e.target.closest('[data-cgs]'); if (sh) { const k = sh.dataset.cgs; if (u.cg.sort.key === k) u.cg.sort.dir *= -1; else u.cg.sort = {key: k, dir: k === 'name' || k === 'status' ? 1 : 1}; save(); return renderCourse(); }
   const a = e.target.closest('[data-cga]');

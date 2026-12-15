@@ -97,7 +97,9 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 - **Stat tiles:** students, class average course %, At risk, Watch, On track, letter-grade distribution bars.
 - A line describing the weighting (or a warning that weights aren't set), passing grade and the blank/EX rule.
 - **Filters:** Find student, chips All / At risk / Watch / On track (with counts).
-- **Table:** Student, Course %, Letter, Status pill, Missing count, each weighted category's average (red below passing), the exam category (if not weighted), Lowest category, Why (reasons). Sortable headers (remembered). Dropped students excluded.
+- **Table:** Student, Course %, Letter, Status pill, Missing count, each weighted category's average, the exam category (if not weighted), Lowest category, Why (reasons). Sortable headers (remembered). Dropped students excluded.
+- **Heatmap:** the Course % and every category cell are tinted with the grid's colors (green A, blue B, amber within the Watch margin of passing, red below passing), so weak areas stand out; a color key sits under the table.
+- **Check assignments** card (below the table): every points item that anyone has a score on (and retests with a score), with Category, Class average (tinted), Graded (n/active students, EX not counted), Missing (blanks that count as 0; not EX, not an exam whose retest has a score; retests show —), Below passing (scores under the passing %), and **Look at** flags: class average below passing, students missing, 30% or more below passing, scores above the maximum. Sorted worst class average first; sortable by Item, Class average, Graded, Missing, Below passing (remembered per class). Clicking an item opens its column on Enter grades (clearing a category filter or item search that would hide it).
 - **Actions:** click a row for the summary (Previous/Next steps through this list); **Email these N** (selects them in Send emails, separate emails); **Print summaries** (one page per student).
 
 ## Student summary
