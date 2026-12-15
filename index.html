@@ -381,6 +381,13 @@ function fixClass(c) {
   c.grading ||= defGrading(c);
   const G = c.grading; G.cats ||= []; G.cut ||= {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C'; G.risk ||= {};
   G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ...G.risk};
+  // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
+  // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
+  for (const it of c.items) {
+    it.retestOf ??= null; if (!it.retestOf) continue;
+    const o = c.items.find(x => x.id === it.retestOf);
+    if (it.type !== 'num' || (o && (o === it || o.type !== 'num' || o.retestOf))) it.retestOf = null;
+  }
   syncCats(c);
   return c;
 }
@@ -564,17 +571,34 @@ function newClass(name) {
 }
 
 /* ---- course grade ---- */
-/* An item counts toward grades once any active student has a score on it; from then on a blank counts as 0. EX (excused) never counts. */
+/* Retests: an item with retestOf counts through its original, whose score becomes the best of the original and its retests
+   (compared as percentages). A retest never counts on its own, and a blank retest is never missing. */
+const retestOrig = (c, it) => it.retestOf ? itemById(c, it.retestOf) || null : null;
+function retestMap(c) {
+  const m = new Map();
+  for (const it of c.items) if (it.type === 'num' && retestOrig(c, it)) { const a = m.get(it.retestOf) || []; a.push(it); m.set(it.retestOf, a); }
+  return m;
+}
+/* The score that counts for an item: v ('' / 'EX' / a score), f its fraction of the maximum, from the item it came from. */
+function effScore(c, sid, it, RT) {
+  const v = getG(c, sid, it.id); let best = isScore(v) ? {v, f: +v / (+it.max || 1), from: it} : null;
+  for (const r of (RT || retestMap(c)).get(it.id) || []) {
+    const w = getG(c, sid, r.id); if (!isScore(w)) continue;
+    const f = +w / (+r.max || 1); if (!best || f > best.f) best = {v: w, f, from: r};
+  }
+  return best || {v, f: v === '' ? 0 : null, from: it};
+}
+/* An item counts toward grades once any active student has a score on it (or on its retest); from then on a blank counts as 0. EX (excused) never counts. Retests are never in this set: they count through their original. */
 function givenSet(c) {
-  const act = c.students.filter(s => !s.dropped);
-  return new Set(c.items.filter(it => act.some(s => isScore(getG(c, s.id, it.id)))).map(it => it.id));
+  const act = c.students.filter(s => !s.dropped), RT = retestMap(c);
+  return new Set(c.items.filter(it => !retestOrig(c, it) && act.some(s => isScore(effScore(c, s.id, it, RT).v))).map(it => it.id));
 }
 function catResult(c, sid, giv, k) {
-  const rows = [];
+  const rows = [], RT = retestMap(c);
   for (const it of c.items) {
     if (it.type !== 'num' || it.cat !== k.name || !giv.has(it.id)) continue;
-    const v = getG(c, sid, it.id); if (v === 'EX') continue;
-    rows.push({it, v, f: (v === '' ? 0 : +v) / (+it.max || 1)});
+    const e = effScore(c, sid, it, RT); if (e.v === 'EX') continue;
+    rows.push({it, v: e.v, f: e.f, from: e.from});
   }
   if (!rows.length) return {k, pct: null, rows, dropped: new Set()};
   const nd = Math.max(0, Math.min(+k.drop || 0, rows.length - 1));
@@ -590,7 +614,8 @@ function gradeFor(c, sid, giv) {
   const wk = weighted(c);
   if (!wk.length) {   // no weights yet: total points over every graded points item
     let e = 0, m = 0;
-    for (const it of c.items) { if (it.type !== 'num' || !giv.has(it.id)) continue; const v = getG(c, sid, it.id); if (v === 'EX') continue; e += v === '' ? 0 : +v; m += +it.max || 0; }
+    const RT = retestMap(c);
+    for (const it of c.items) { if (it.type !== 'num' || !giv.has(it.id)) continue; const x = effScore(c, sid, it, RT); if (x.v === 'EX') continue; e += x.f * (+it.max || 0); m += +it.max || 0; }
     return {pct: m ? e / m * 100 : null, cats: [], unweighted: true};
   }
   const cats = []; let ws = 0, acc = 0;
@@ -604,7 +629,7 @@ function letterFor(c, pct) {
   return 'F';
 }
 const passPct = c => +c.grading.cut[c.grading.pass] || 70;
-function missingFor(c, sid, giv) { return c.items.filter(it => it.type === 'num' && giv.has(it.id) && getG(c, sid, it.id) === ''); }
+function missingFor(c, sid, giv) { const RT = retestMap(c); return c.items.filter(it => it.type === 'num' && giv.has(it.id) && effScore(c, sid, it, RT).v === ''); }
 function riskFor(c, s, r, giv) {
   const R = c.grading.risk, pass = passPct(c), m = +R.margin || 0, reasons = [], watch = [];
   if (r.pct != null && R.pct) {
@@ -862,7 +887,7 @@ function arrowFor(key) {
 function thItem(c, it) {
   const st = itemStats(c, it);
   const meta = (it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
-  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat)}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
+  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat)}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
@@ -1438,14 +1463,22 @@ function summaryInner(c, s, CG) {
   CG ||= computeCourse(c);
   const r = CG.res.get(s.id), giv = CG.giv, wk = weighted(c);
   const graded = c.items.filter(it => getG(c, s.id, it.id) !== '').length;
+  const RT = retestMap(c);
   const rowFor = (it, dropped) => {
-    const v = getG(c, s.id, it.id), st = itemStats(c, it), note = getNote(c, s.id, it.id);
+    const v = getG(c, s.id, it.id), st = itemStats(c, it), note = getNote(c, s.id, it.id), orig = retestOrig(c, it);
     let score, pct = '';
     if (it.type === 'text') score = v ? esc(v) : '<span class="dim">—</span>';
+    else if (orig) { score = isScore(v) ? `${esc(v)} / ${esc(it.max)}` : v === 'EX' ? '<i>EX</i>' : '<span class="dim">no retest</span>'; if (isScore(v)) pct = fmtPct(+v / +it.max * 100); }
+    else if (RT.has(it.id)) {
+      const e = effScore(c, s.id, it, RT);
+      if (e.v === 'EX') score = '<i>EX (excused)</i>';
+      else if (e.v === '') score = giv.has(it.id) ? '<span class="miss">missing (0)</span>' : '<span class="dim">not graded yet</span>';
+      else { score = `${esc(e.v)} / ${esc(e.from.max)}${e.from !== it ? ` <span class="dim">(from ${esc(e.from.name)}${isScore(v) ? `; first try ${esc(v)}` : ''})</span>` : ''}`; pct = fmtPct(e.f * 100); }
+    }
     else if (v === 'EX') score = '<i>EX (excused)</i>';
     else if (v === '') score = giv.has(it.id) ? '<span class="miss">missing (0)</span>' : '<span class="dim">not graded yet</span>';
     else { score = `${esc(v)} / ${esc(it.max)}`; pct = fmtPct(+v / +it.max * 100); }
-    return `<tr><td class="${dropped ? 'dropd' : ''}">${esc(it.name)}${dropped ? ' <span class="dim">(dropped)</span>' : ''}</td><td class="r ${dropped ? 'dropd' : ''}">${score}</td><td class="r">${pct}</td><td class="r">${st.mean != null ? fmtPct(st.mean) : ''}</td><td>${note ? esc(note.text) : ''}</td></tr>`;
+    return `<tr><td class="${dropped ? 'dropd' : ''}">${esc(it.name)}${dropped ? ' <span class="dim">(dropped)</span>' : ''}${orig ? ` <span class="dim">(retest of ${esc(orig.name)}; the better score counts)</span>` : ''}</td><td class="r ${dropped ? 'dropd' : ''}">${score}</td><td class="r">${pct}</td><td class="r">${st.mean != null ? fmtPct(st.mean) : ''}</td><td>${note ? esc(note.text) : ''}</td></tr>`;
   };
   let body = '';
   if (wk.length) {
@@ -1501,7 +1534,7 @@ function renderSetup() {
   const itemsRows = c.items.map((it, i) => {
     const st = itemStats(c, it);
     return `<tr data-id="${it.id}"><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
-      <td><b>${esc(it.name)}</b></td><td>${esc(it.cat)}</td><td>${it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
+      <td><b>${esc(it.name)}</b>${retestOrig(c, it) ? ` <span class="dim" style="font-size:12px">retest of ${esc(retestOrig(c, it).name)}</span>` : ''}</td><td>${esc(it.cat)}</td><td>${it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
       <td class="r">${st.n}/${st.total}${st.mean != null ? ' · ' + fmtPct(st.mean) : ''}</td>
       <td>${it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
       <td class="r"><button class="btn small" data-act="edit">Edit</button></td></tr>`;
@@ -1684,6 +1717,8 @@ function itemDialog(id) {
   const c = cls(); const it = id ? itemById(c, id) : null;
   const hasGrades = it && c.students.some(s => getG(c, s.id, it.id) !== '');
   const cats = [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat)])];
+  const hasRetests = it && c.items.some(x => x.retestOf === it.id);
+  const origs = c.items.filter(x => x.type === 'num' && x !== it && !x.retestOf);
   const body = `
    <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(it ? it.name : '')}" placeholder="e.g. Exam 1, Quiz 3, Worksheet C1"></label>
    <div class="two">
@@ -1691,6 +1726,8 @@ function itemDialog(id) {
     <label class="field" id="f-maxw"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.max ?? 100) : 100)}"></label>
    </div>
    <div class="field"><span>Type</span><div class="seg"><label><input type="radio" name="f-type" value="num" ${!it || it.type === 'num' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Points</label><label><input type="radio" name="f-type" value="text" ${it && it.type === 'text' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Comment (text)</label></div>${hasGrades ? '<div class="dim" style="font-size:12px">The type can\'t change once the item has grades.</div>' : ''}</div>
+   <label class="field" id="f-rtw"><span>Retest of</span><select id="f-rt" ${hasRetests ? 'disabled' : ''}><option value="">None (counts on its own)</option>${origs.map(x => `<option value="${x.id}" ${it && it.retestOf === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+     <div class="dim" style="font-size:12px">${hasRetests ? `${esc(c.items.filter(x => x.retestOf === it.id).map(x => x.name).join(', '))} ${c.items.filter(x => x.retestOf === it.id).length === 1 ? 'is a retest' : 'are retests'} of this item, so it can't be a retest itself.` : 'Both scores are kept; the course grade uses the better one (as a percentage). A blank retest is never missing. The retest takes the original\'s category.'}</div></label>
    ${it ? '' : `<label class="row" style="margin:4px 0 6px"><input type="checkbox" id="f-series"> Add a numbered series: <span class="muted">Name 1 … Name</span><input type="number" id="f-to" min="2" max="60" value="10" style="width:70px"></label>`}
    ${it ? `<div class="note">${it.bsHeader ? `Linked to the Brightspace column <code>${esc(it.bsHeader)}</code>. Exports use that exact header, even if you rename the item here. <button class="btn small ghost" id="f-unlink">Unlink</button>` : `Not linked to a Brightspace column yet. Export will use <code>${esc(exportHeader(it))}</code>.`}</div>` : ''}`;
   return openDialog({title: it ? 'Edit grade item' : 'Add grade item', body,
@@ -1702,23 +1739,36 @@ function itemDialog(id) {
         const type = $('input[name=f-type]:checked', d).value;
         const max = +$('#f-max', d).value;
         if (type === 'num' && !(max > 0)) { toast('“Out of” must be more than 0', {warn: true}); return false; }
-        const catIn = $('#f-cat', d).value.trim();
+        let catIn = $('#f-cat', d).value.trim();
+        const rt = type === 'num' && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
+        if (rtOrig) catIn = rtOrig.cat;
+        if (rt && !it && $('#f-series', d)?.checked) { toast('A numbered series can\'t be a retest. Add the retest on its own.', {warn: true}); return false; }
         if (it) {
           if (c.items.some(x => x !== it && normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
           it.name = name; it.cat = catIn || autoCat(name); if (!hasGrades) it.type = type; if (it.type === 'num') it.max = max;
+          if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
         } else {
           const series = $('#f-series', d)?.checked; const to = Math.min(60, Math.max(2, +$('#f-to', d).value || 2));
           const names = series ? Array.from({length: to}, (_, i) => `${name} ${i + 1}`) : [name];
           const dup = names.find(n => c.items.some(x => normN(x.name) === normN(n)));
           if (dup) { toast(`There's already an item named “${dup}”`, {warn: true}); return false; }
-          for (const n of names) c.items.push({id: uid(), name: n, cat: catIn || autoCat(n), type, max: type === 'num' ? max : null, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
+          for (const n of names) c.items.push({id: uid(), name: n, cat: catIn || autoCat(n), type, max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
         syncCats(c); courseChanged(); renderView();
       }}],
     onOpen: d => {
-      const sync = () => { $('#f-maxw', d).style.visibility = $('input[name=f-type]:checked', d).value === 'num' ? 'visible' : 'hidden'; };
+      const sync = () => { const num = $('input[name=f-type]:checked', d).value === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none'; };
       $$('input[name=f-type]', d).forEach(r => r.addEventListener('change', sync)); sync();
+      // "Exam 1 Retest", "Exam 1 retake", "Exam 1 (make-up)" → suggest Exam 1 until a choice is made by hand
+      const rtSel = $('#f-rt', d); let rtTouched = !!(it && it.retestOf);
+      rtSel.addEventListener('change', () => { rtTouched = true; });
+      $('#f-name', d).addEventListener('input', e => {
+        if (rtTouched || rtSel.disabled) return;
+        const v = e.target.value, base = v.replace(/[\s\-–:(]*\b(re-?test|retake|make-?up)\b[\s)]*/i, ' ').trim();
+        const o = base !== v.trim() && origs.find(x => normN(x.name) === normN(base));
+        rtSel.value = o ? o.id : '';
+      });
       const ul = $('#f-unlink', d); if (ul) ul.onclick = () => { it.bsHeader = null; it.bsName = null; save(); d.close(); toast(`${it.name} unlinked; exports will use its own name`); renderView(); };
       $('#f-name', d).focus();
     }});
@@ -2908,6 +2958,7 @@ function applyMerge(p, choice, opts) {
   const c = p.here;
   for (const s of p.newStu) { const ns = clone(s); if (c.students.some(x => x.id === ns.id)) ns.id = uid(); c.students.push(ns); p.stuMap.set(s.id, ns.id); }
   for (const it of p.newItems) { const ni = clone(it); if (c.items.some(x => x.id === ni.id)) ni.id = uid(); c.items.push(ni); p.itemMap.set(it.id, ni.id); }
+  for (const it of p.newItems) { const ni = itemById(c, p.itemMap.get(it.id)); if (ni && ni.retestOf) ni.retestOf = p.itemMap.get(ni.retestOf) || null; }
   for (const s of inc.students) {
     const hs = p.stuMap.get(s.id);
     for (const it of inc.items) {
