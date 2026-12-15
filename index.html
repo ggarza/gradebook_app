@@ -377,6 +377,8 @@ function nameNear(a, b) {
 
 /* ================= Starter email templates ================= */
 const TPL_VERSION = 2;
+/* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
+const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
 const STARTERS = [
   {id: 'st-1', title: 'Missing work', subject: '{class}: {item} not received yet', body: 'Hi {first},\n\nI don\'t have a grade recorded for {item} yet. If you\'ve already turned it in, please let me know so I can check on it. If not, please turn it in as soon as you can, or reach out if something is making that difficult.\n\nBest regards,\n{instructor}'},
   {id: 'st-2', title: 'Several missing items', subject: '{class}: a few items to catch up on', body: 'Hi {first},\n\nI wanted to check in because a few items don\'t have a grade recorded yet: {missing}.\n\nCatching up on these can make a real difference in your course grade. If it would help to talk through a plan, I\'m happy to meet.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
@@ -395,7 +397,7 @@ const STARTERS = [
   {id: 'st-15', title: 'Before the final exam', subject: '{class}: getting ready for the final exam', body: 'Hi {first},\n\nWith the final exam coming up, I wanted to share where things stand. Your current course grade is {course} ({letter}).\n\nItems without a grade yet: {missing}\n\nThe final is a good chance to strengthen your grade. If you\'d like help planning your review, please stop by office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-16', title: 'Last call on missing work', subject: '{class}: last chance to turn in missing work', body: 'Hi {first},\n\nThis is a reminder that the window for turning in missing work is closing soon. These items don\'t have a grade recorded yet: {missing}.\n\nIf something is keeping you from finishing them, please let me know so we can talk about it.\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
-];
+].map(t => ({...t, body: addSpecial(t.body)}));
 function fixTemplates(d) {
   if ((d.tplVersion || 0) >= TPL_VERSION && d.templates.length) return;
   for (const st of STARTERS) if (!d.templates.some(t => t.id === st.id) && !d.removedStarters.includes(st.id)) d.templates.push(clone(st));
@@ -405,7 +407,7 @@ function fixTemplates(d) {
 /* ================= Storage ================= */
 let LOAD_PROBLEM = null, SAVE_BLOCKED = false, BANNER_OFF = false;
 function blankDB() {
-  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0,
+  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0,
     work: null, me: {instructor: '', officehours: '', office: ''}, ui: {view: 'grades', cls: {}}, hist: {}};
 }
 function defGrading(c) {
@@ -416,7 +418,7 @@ function defGrading(c) {
 }
 function fixClass(c) {
   c.students ||= []; c.items ||= []; c.g ||= {}; c.mod ||= {}; c.notes ||= {}; c.emails ||= [];
-  c.grading ||= defGrading(c);
+  c.grading ||= defGrading(c); if (typeof c.special !== 'string') c.special = '';
   const G = c.grading; G.cats ||= []; G.cut ||= {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C'; G.risk ||= {};
   G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ...G.risk};
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
@@ -446,6 +448,8 @@ function migrate(d) {
   const keepIds = new Set([...d.classes.map(c => c.id), ...d.bin.filter(x => x.kind === 'class').map(x => x.data.cls.id)]);
   for (const k of Object.keys(d.hist)) if (!keepIds.has(k) || !Array.isArray(d.hist[k])) delete d.hist[k];
   fixTemplates(d);
+  // once: put {special} above "Office hours:" in every saved template and the draft (removing it later is respected)
+  if (!d.tplSpecial) { for (const t of d.templates) t.body = addSpecial(t.body || ''); if (d.work && d.work.body) d.work.body = addSpecial(d.work.body); d.tplSpecial = 1; }
   if (!d.classes.find(c => c.id === d.cur)) d.cur = d.classes[0]?.id || null;
   return d;
 }
@@ -2405,9 +2409,11 @@ function dropCheckDialog() {
 
 /* ================= Send emails ================= */
 const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
+/* Tags whose whole line is left out when blank: your details and the class's Special text. */
+const DROP_KEYS = [...DETAIL_KEYS, 'special'];
 const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing'];
-const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'instructor', 'officehours', 'office'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', instructor: 'your name', officehours: 'your office hours', office: 'your office'};
+const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'instructor', 'officehours', 'office', 'special'];
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 function loadWork(t) { DB.work = t ? {tpl: t.id, title: t.title, subject: t.subject, body: t.body} : {tpl: null, title: '', subject: '', body: ''}; }
 function ensureWork() { if (!DB.work || (DB.work.tpl && !curTpl())) loadWork(DB.templates[0] || null); }
@@ -2416,7 +2422,7 @@ const starterOf = t => t && STARTERS.find(x => x.id === t.id);
 const starterEdited = t => { const st = starterOf(t); return !!st && (t.title !== st.title || t.subject !== st.subject || t.body !== st.body); };
 function fillWith(str, map, dropIfBlank) {
   const lines = String(str).split('\n').filter(l => !(l.match(/\{(\w+)\}/g) || []).some(t => { const k = t.slice(1, -1).toLowerCase(); return dropIfBlank.includes(k) && !map[k]; }));
-  return lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => map[k.toLowerCase()] ?? m).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+  return lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => map[k.toLowerCase()] ?? m).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
 }
 function emItem(c, E) { return itemById(c, E.iid); }
 function stuMap(c, s, E, CG) {
@@ -2425,13 +2431,13 @@ function stuMap(c, s, E, CG) {
     score: isScore(v) ? v : (it?.type === 'text' ? v : ''), max: it?.type === 'num' ? String(it.max) : '',
     percent: it?.type === 'num' && isScore(v) ? r1(+v / +it.max * 100).replace(/\.0$/, '') + '%' : '',
     course: r.pct != null ? fmtPct(r.pct) : '', letter: r.pct != null ? r.letter : '',
-    missing: r.missing.map(i => i.name).join(', ') || 'none', ...DB.me};
+    missing: r.missing.map(i => i.name).join(', ') || 'none', ...DB.me, special: (c.special || '').trim()};
 }
-const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DETAIL_KEYS, 'score', 'percent', 'course', 'letter']);
+const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : '', ...DB.me};
-  return fillWith(str, map, [...DETAIL_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : '', ...DB.me, special: (c.special || '').trim()};
+  return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
 const mailAddr = e => encodeURIComponent(e).replace(/%40/g, '@');
@@ -2483,10 +2489,12 @@ function renderEmLeft() {
     <div class="phs" title="Click to insert">${PH.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}</div>
     <p class="dim" style="font-size:12.5px;margin:0 0 10px">Changes here are a working draft; the template stays as it was until you save. A line whose detail is blank (like an office you haven't set, or a score a student doesn't have) is left out.</p>
     <div class="row" id="tplBtns"></div>
-    <details style="margin-top:14px" ${DB.me.instructor ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}</span></summary>
+    <details style="margin-top:14px" ${DB.me.instructor && !(cls()?.special || '').trim() ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}, {special}</span></summary>
       <div class="three" style="margin-top:8px"><label class="field"><span>Your name</span><input type="text" id="meName" value="${esc(DB.me.instructor)}" placeholder="Dr. Last name"></label>
       <label class="field"><span>Office hours</span><input type="text" id="meHours" value="${esc(DB.me.officehours)}" placeholder="Tue/Thu 2–3:30 pm"></label>
-      <label class="field"><span>Office</span><input type="text" id="meOffice" value="${esc(DB.me.office)}" placeholder="Building and room"></label></div></details>`;
+      <label class="field"><span>Office</span><input type="text" id="meOffice" value="${esc(DB.me.office)}" placeholder="Building and room"></label></div>
+      <label class="field"><span>Special text for ${esc(cls()?.name || 'this class')} <code>{special}</code></span><textarea id="meSpecial" rows="2" style="min-height:0" placeholder="e.g. Reminder: Exam 2 is on Thursday, November 12, during our regular class time.">${esc(cls()?.special || '')}</textarea></label>
+      <p class="dim" style="font-size:12.5px;margin:0">Your details fill these tags in every template. Leave one blank and the line that uses it is left out. Special text is kept separately for each class.</p></details>`;
   updateTplState();
 }
 function updateTplState() {
@@ -2504,6 +2512,8 @@ $('#v-emails').addEventListener('input', e => {
   const t = e.target; const c = cls(); if (!c) return;
   if (t.id === 'tplSubject' || t.id === 'tplBody' || t.id === 'tplTitle') {
     DB.work[{tplSubject: 'subject', tplBody: 'body', tplTitle: 'title'}[t.id]] = t.value; save(); updateTplState(); if (t.id !== 'tplTitle') renderEmRight();
+  } else if (t.id === 'meSpecial') {
+    c.special = t.value; save(); renderEmRight();
   } else if (t.id === 'meName' || t.id === 'meHours' || t.id === 'meOffice') {
     DB.me[{meName: 'instructor', meHours: 'officehours', meOffice: 'office'}[t.id]] = t.value.trim(); save(); renderEmRight();
   } else if (t.id === 'rSearch') { S.emQ = t.value; renderEmRight(); }
@@ -3429,6 +3439,7 @@ function applyMerge(p, choice, opts) {
   c.emails.sort((a, b) => a.at - b.at);
   if (!weighted(c).length && weighted(inc).length) c.grading = clone(inc.grading);
   if (!c.bsImportUrl && inc.bsImportUrl) c.bsImportUrl = inc.bsImportUrl;
+  if (!(c.special || '').trim() && (inc.special || '').trim()) c.special = inc.special;
   sortStudents(c); syncCats(c);
 }
 function startRestore(pkg, sourceLabel, defMode = 'merge') {
@@ -3566,6 +3577,7 @@ function helpDialog() {
     <li><b>Email students</b> in Send emails: pick who's missing an item, scored low, or is at risk, choose a template, and open drafts in your mail app. Nothing is sent automatically.</li>
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
+   <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
 }
 $('#helpBtn').addEventListener('click', helpDialog);
