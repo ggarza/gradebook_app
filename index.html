@@ -100,6 +100,10 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid tr.dropped th.stu .nm{text-decoration:line-through;color:var(--dim)}
 .grid td.editing{padding:0;outline:2px solid var(--accent);outline-offset:-2px}
 .cellin{width:100%;height:100%;border:0!important;border-radius:0!important;background:#0b1a33!important;padding:0 8px!important;text-align:inherit;box-shadow:none!important}
+/* Move finished students to the bottom: dimmed rows (the selected cell and the name stay bright), divider above the first finished row. */
+.grid tr.done td.cell:not(.active){opacity:.45}
+.grid tr.done td.avg,.grid tr.done td.crs,.grid tr.done td.avg .lt,.grid tr.done td.crs .lt{color:var(--dim)}
+.grid tr.firstdone>th,.grid tr.firstdone>td{border-top:2px solid var(--amber)}
 .grid td.emptyrow{text-align:left;color:var(--muted);padding:18px;height:auto;white-space:normal;position:sticky;left:0}
 .arrow{color:var(--accent);margin-left:4px;font-size:11px}
 .arrow-l{margin-left:3px;font-size:10.5px;font-weight:400}
@@ -263,6 +267,7 @@ details summary{cursor:pointer}
       <div class="chips" id="catChips"></div>
       <label class="ctl">Only missing <select id="missingSel"></select></label>
       <label class="ctl" id="droppedCtl"><input type="checkbox" id="showDropped"> Show dropped</label>
+      <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
       <button class="btn small ghost" id="clearF">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
     </div>
@@ -679,7 +684,8 @@ function computeCourse(c) {
 /* ================= Session state (per class, remembered) ================= */
 const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), missing: '', showDropped: false, sort: [], sortStale: false,
   act: {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(), vis: {stu: [], items: []}, CG: null,
-  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null, avgZero: false};
+  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null, avgZero: false,
+  moveDone: true, splitIid: null, splitFin: new Set(), firstDone: null, pendingReorder: false};
 function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
@@ -882,6 +888,15 @@ function computeVis() {
     const idx = new Map(c.students.map((s, i) => [s.id, i]));
     stu.sort((a, b) => { for (const k of S.sort) { const r = cmpBy(c, k.key, a, b, items) * k.dir; if (r) return r; } return idx.get(a.id) - idx.get(b.id); });
   }
+  // Move finished students to the bottom: a stable split on the current column (the selected cell's), keeping the sort within each group
+  S.moveDone = DB.ui.moveDone !== false; clearTimeout(reorderT); S.pendingReorder = false;
+  S.splitIid = null; S.splitFin = new Set(); S.firstDone = null;
+  if (S.moveDone && items.length) {
+    const iid = items.some(i => i.id === S.act.iid) ? S.act.iid : items[0].id;
+    const fin = stu.filter(s => getG(c, s.id, iid) !== ''), unf = stu.filter(s => getG(c, s.id, iid) === '');
+    stu = [...unf, ...fin]; S.splitIid = iid; S.splitFin = new Set(fin.map(s => s.id));
+    if (unf.length && fin.length) S.firstDone = fin[0].id;
+  }
   S.vis = {stu, items}; S.sortStale = false;
 }
 const numVal = v => v === '' ? -2 : v === 'EX' ? -1 : +v;
@@ -926,7 +941,7 @@ function gradeCls(c, pct) {
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
   const r = S.CG.res.get(s.id), avg = gridAvg(c, s.id, items);
-  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="avg ${gradeCls(c, avg)}">${fmtPct(avg)}</td><td class="crs ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
+  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}${isDone(c, s.id) ? ' done' : ''}${S.firstDone === s.id ? ' firstdone' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="avg ${gradeCls(c, avg)}">${fmtPct(avg)}</td><td class="crs ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
 }
 function renderGrades() {
   const c = cls();
@@ -946,6 +961,38 @@ function renderFilterUI() {
   $('#missingSel').value = S.missing;
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
+  $('#moveDone').checked = S.moveDone;
+}
+/* ---- move finished students to the bottom ---- */
+let reorderT = null;
+const isDone = (c, sid) => S.moveDone && S.splitIid && getG(c, sid, S.splitIid) !== '';
+/* Reorder 1 second after the selection moves to another student; each move restarts the wait, so a quick run of entries reorders once. */
+function scheduleReorder() { clearTimeout(reorderT); reorderT = setTimeout(doReorder, 1000); }
+function doReorder() {
+  reorderT = null;
+  if (!S.pendingReorder || S.view !== 'grades' || !S.moveDone) return;
+  if (S.editing || document.querySelector('dialog[open]')) { scheduleReorder(); return; }
+  renderGrid(); paintActive();
+}
+/* Call after the selection changes: a new column reorders right away; another student starts the wait if something finished. */
+function selMoved(prevSid) {
+  if (!S.moveDone) return;
+  if (S.act.iid && S.act.iid !== S.splitIid) { renderGrid(); paintActive(); return; }
+  if (S.pendingReorder && S.act.sid !== prevSid) scheduleReorder();
+}
+/* A value changed in the current column: dim or undim the row now; it moves later. */
+function markDone(sid, iid) {
+  const c = cls(); if (!S.moveDone || iid !== S.splitIid) return;
+  const tr = $(`#grid tr[data-sid="${sid}"]`), fin = getG(c, sid, iid) !== '';
+  if (tr) tr.classList.toggle('done', fin);
+  if (fin !== S.splitFin.has(sid)) S.pendingReorder = true;
+}
+/* After entering a value: the next student below without one, skipping finished rows. */
+function nextUnfinished() {
+  const c = cls(), {stu} = S.vis, r = stu.findIndex(s => s.id === S.act.sid), prev = S.act.sid;
+  const nx = stu.slice(r + 1).find(s => getG(c, s.id, S.act.iid) === '');
+  if (!nx) { toast('That was the last student in this list'); paintActive(); return; }
+  S.act = {sid: nx.id, iid: S.act.iid}; paintActive(); saveUI(); selMoved(prev);
 }
 function renderGrid() {
   computeVis();
@@ -985,7 +1032,7 @@ function renderStatus() {
   const act = c.students.filter(s => S.showDropped || !s.dropped).length;
   $('#statusbar').innerHTML = `<button class="btn small" data-sb="undo" title="Undo (${CMD}Z)" ${S.undo.length ? '' : 'disabled'}>↶ Undo</button><button class="btn small" data-sb="redo" title="Redo (${CMD}Y)" ${S.redo.length ? '' : 'disabled'}>↷ Redo</button>
     <button class="btn small" data-sb="note" title="Add or edit a note on the selected cell (N or ${ALT}N)">📝 Note</button><button class="btn small" data-sb="sum" title="Open the selected student's summary (I or ${ALT}I)">Summary</button><button class="btn small" data-sb="hist" title="Every grade and note change, with Revert and Move (H for the selected cell, ${ALT}H for the class)">🕘 History</button>
-    <span>${S.vis.stu.length} of ${act} students · ${S.vis.items.length} of ${c.items.length} items · ${changed} changed this session</span><span class="grow"></span>
+    <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items · ${changed} changed this session</span><span class="grow"></span>
     <span class="legend"><span class="sw" style="background:var(--chg)"></span>changed</span>
     <span class="legend"><span class="dot"></span>not exported yet</span>
     <span class="legend"><span class="tri"></span>note</span>
@@ -1010,6 +1057,7 @@ function refreshCell(sid, iid) {
     const td = tr.querySelector(`td[data-iid="${iid}"]`);
     if (td) td.outerHTML = cellHTML(c, s, it);
     const th = $(`#grid thead th[data-key="${iid}"]`); if (th) th.outerHTML = thItem(c, it);
+    markDone(sid, iid);
   }
   if (S.view === 'grades' && c) refreshCalcs();
   paintActive(false); renderStatus();
@@ -1023,7 +1071,8 @@ function move(dr, dc) {
 function moveTo(r, k) {
   const {stu, items} = S.vis; if (!stu.length || !items.length) return;
   r = Math.max(0, Math.min(stu.length - 1, r)); k = Math.max(0, Math.min(items.length - 1, k));
-  S.act = {sid: stu[r].id, iid: items[k].id}; paintActive(); saveUI();
+  const prev = S.act.sid;
+  S.act = {sid: stu[r].id, iid: items[k].id}; paintActive(); saveUI(); selMoved(prev);
 }
 function tabMove(d) {
   const {stu, items} = S.vis; let r = stu.findIndex(s => s.id === S.act.sid), k = items.findIndex(i => i.id === S.act.iid) + d;
@@ -1075,7 +1124,7 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
   const changed = setGrade(ed.sid, ed.iid, v);
   if (!changed) refreshCell(ed.sid, ed.iid);
   if (it.type === 'num' && isScore(v) && +v > +it.max) toast(`${v} is above the maximum of ${it.max} for ${it.name}. It's kept (counts as extra credit).`, {warn: true});
-  if (!fromBlur) { if (isTab) tabMove(dc); else move(dr, dc); focusGrid(); }
+  if (!fromBlur) { if (isTab) tabMove(dc); else if (dr === 1 && !dc && S.moveDone && ed.iid === S.splitIid) nextUnfinished(); else move(dr, dc); focusGrid(); }
   return true;
 }
 function pushUndo(entry) { S.undo.push(entry); if (S.undo.length > 500) S.undo.shift(); S.redo = []; }
@@ -1164,7 +1213,9 @@ $('#grid').addEventListener('click', e => {
   const st = e.target.closest('tbody th.stu'); if (st) { if (S.editing) commitEdit(0, 0, true); return openSummary(st.parentElement.dataset.sid); }
   const td = e.target.closest('td.cell'); if (!td || td.classList.contains('editing')) return;
   if (S.editing) commitEdit(0, 0, true);
-  S.act = {sid: td.parentElement.dataset.sid, iid: td.dataset.iid}; paintActive(false); saveUI(); focusGrid();
+  // the student is read from the clicked row now, before any reorder; selMoved finds them again after it
+  const prev = S.act.sid;
+  S.act = {sid: td.parentElement.dataset.sid, iid: td.dataset.iid}; paintActive(false); saveUI(); selMoved(prev); focusGrid();
 });
 $('#grid').addEventListener('dblclick', e => {
   const th = e.target.closest('thead th.item'); if (th) return itemDialog(th.dataset.key);
@@ -1178,8 +1229,9 @@ $('#catChips').addEventListener('click', e => {
   const k = b.dataset.cat; if (!k) S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
   renderFilterUI(); renderGrid();
 });
-$('#missingSel').addEventListener('change', e => { S.missing = e.target.value; renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); } focusGrid(); });
+$('#missingSel').addEventListener('change', e => { S.missing = e.target.value; renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); selMoved(S.act.sid); } focusGrid(); });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
+$('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#clearF').addEventListener('click', () => { S.cats.clear(); S.missing = ''; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
 $('#resortBtn').addEventListener('click', resort);
 $('#statusbar').addEventListener('click', e => {
