@@ -73,6 +73,8 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid .avg{left:230px;color:var(--muted)}
 .grid .crs{left:306px;border-right:2px solid var(--line2)}
 .grid thead th.avg,.grid thead th.crs{z-index:3;background:var(--panel2);text-align:right}
+.avgz{font:inherit;font-size:10.5px;color:var(--dim);background:transparent;border:1px solid var(--line2);border-radius:6px;padding:0 4px;cursor:pointer;white-space:nowrap}
+.avgz:hover{color:var(--text)}.avgz.on{color:var(--amber);border-color:rgba(240,180,41,.5)}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
 /* Avg % and Course colored by the class's own cutoffs: below passing red, close to passing amber, B blue, A green. */
 .grid td.g-a{color:var(--green)}.grid td.g-b{color:var(--accent)}.grid td.g-near{color:var(--amber)}.grid td.g-fail{color:var(--red)}
@@ -545,11 +547,15 @@ function sortStudents(c) { c.students.sort(cmpName); }
 const plainName = s => (s.first || s.last) ? [s.first, s.last].filter(Boolean).join(' ') : (dispUser(s) || s.email || '(no name)');
 const fullName = s => (s.last || s.first) ? esc(s.last) + (s.last && s.first ? ', ' : '') + esc(s.first) : esc(dispUser(s) || s.email || '(no name)');
 const isScore = v => v !== '' && v !== 'EX';
-function rowAvg(c, sid, items) {
+/* Points earned ÷ possible over the given items. With giv (the "missing = 0" switch), a blank on an item in giv counts as 0,
+   unless its retest has a score; a blank retest never counts. */
+function rowAvg(c, sid, items, giv) {
   let s = 0, m = 0;
   for (const it of items) {
     if (it.type !== 'num') continue;
-    const v = getG(c, sid, it.id); if (!isScore(v)) continue;
+    const v = getG(c, sid, it.id);
+    if (v === '' && giv && giv.has(it.id) && effScore(c, sid, it).v === '') { m += +it.max || 0; continue; }
+    if (!isScore(v)) continue;
     s += +v; m += +it.max || 0;
   }
   return m > 0 ? s / m * 100 : null;
@@ -672,11 +678,11 @@ function computeCourse(c) {
 /* ================= Session state (per class, remembered) ================= */
 const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), missing: '', showDropped: false, sort: [], sortStale: false,
   act: {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(), vis: {stu: [], items: []}, CG: null,
-  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null};
+  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null, avgZero: false};
 function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
-  u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
+  u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null; u.avgZero ??= false;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
   return u;
@@ -685,12 +691,12 @@ function loadUI() {
   const u = cui();
   Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), missing: u ? u.missing : '', showDropped: u ? u.showDropped : false,
     sort: u ? clone(u.sort) : [], sortStale: false, act: u && u.act ? {...u.act} : {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(),
-    expSel: null, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null});
+    expSel: null, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null, avgZero: u ? u.avgZero : false});
   $('#stuQ').value = ''; $('#itemQ').value = S.itemQ;
 }
 function saveUI() {
   const u = cui(); if (!u) return;
-  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], missing: S.missing, showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}});
+  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], missing: S.missing, showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}, avgZero: S.avgZero});
   DB.ui.view = S.view; save();
 }
 
@@ -880,7 +886,7 @@ function computeVis() {
 const numVal = v => v === '' ? -2 : v === 'EX' ? -1 : +v;
 function cmpBy(c, key, a, b, items) {
   if (key === 'name') return cmpName(a, b);
-  if (key === 'avg') { const x = rowAvg(c, a.id, items), y = rowAvg(c, b.id, items); return (x ?? -1) - (y ?? -1); }
+  if (key === 'avg') { const x = gridAvg(c, a.id, items), y = gridAvg(c, b.id, items); return (x ?? -1) - (y ?? -1); }
   if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
   const it = itemById(c, key); const x = getG(c, a.id, key), y = getG(c, b.id, key);
   if (it.type === 'num') return (numVal(x) - numVal(y)) || 0;
@@ -906,6 +912,8 @@ function cellHTML(c, s, it) {
   if (note) { cl += ' hasnote'; tips.push('Note: ' + note.text); }
   return `<td class="${cl}" data-iid="${it.id}"${tips.length ? ` title="${esc(tips.join('\n'))}"` : ''}>${esc(v)}</td>`;
 }
+/* The grid's Avg % for a student, following the per-class "missing = 0" switch. */
+const gridAvg = (c, sid, items) => rowAvg(c, sid, items, S.avgZero && S.CG ? S.CG.giv : null);
 /* Color class for a percentage, from the class's letter cutoffs, passing grade and Watch margin. */
 function gradeCls(c, pct) {
   if (pct == null) return '';
@@ -914,7 +922,7 @@ function gradeCls(c, pct) {
 }
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
-  const r = S.CG.res.get(s.id), avg = rowAvg(c, s.id, items);
+  const r = S.CG.res.get(s.id), avg = gridAvg(c, s.id, items);
   return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="avg ${gradeCls(c, avg)}">${fmtPct(avg)}</td><td class="crs ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
 }
 function renderGrades() {
@@ -944,7 +952,7 @@ function renderGrid() {
   const wk = weighted(c).length;
   let h = `<colgroup><col style="width:${W.stu}px"><col style="width:${W.avg}px"><col style="width:${W.crs}px">` + items.map(it => `<col style="width:${it.type === 'num' ? W.num : W.text}px">`).join('') + '</colgroup>';
   h += `<thead><tr><th class="stu" data-key="name" title="Click to sort by last name. Click a student's name to open their summary.">Student${arrowFor('name')}<div class="imeta">${stu.length} shown</div></th>
-    <th class="avg" data-key="avg" title="Average of the points items shown: points earned ÷ points possible, counting only items with a score">Avg %${arrowFor('avg')}<div class="imeta">items shown</div></th>
+    <th class="avg" data-key="avg" title="Average of the points items shown: points earned ÷ points possible, ${S.avgZero ? 'with missing items counted as 0 (once anyone has a score on them; EX never counts)' : 'counting only items with a score'}. Click to sort.">Avg %${arrowFor('avg')}<div class="imeta"><button type="button" class="avgz ${S.avgZero ? 'on' : ''}" data-avgzero aria-pressed="${!!S.avgZero}" title="${S.avgZero ? 'Missing items count as 0. Click to count only scored items.' : 'Only scored items count. Click to count missing items as 0.'}">${S.avgZero ? 'missing = 0' : 'scored only'}</button></div></th>
     <th class="crs" data-key="course" title="${wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
     + items.map(it => thItem(c, it)).join('') + '</tr></thead><tbody>';
   h += stu.map(s => rowHTML(c, s, items)).join('');
@@ -987,7 +995,7 @@ function refreshCalcs() {
   const c = cls(); S.CG = computeCourse(c);
   for (const tr of $$('#grid tbody tr[data-sid]')) {
     const sid = tr.dataset.sid, r = S.CG.res.get(sid); if (!r) continue;
-    const av = tr.querySelector('td.avg'), avg = rowAvg(c, sid, S.vis.items);
+    const av = tr.querySelector('td.avg'), avg = gridAvg(c, sid, S.vis.items);
     av.textContent = fmtPct(avg); av.className = 'avg ' + gradeCls(c, avg);
     const cr = tr.querySelector('td.crs'); cr.innerHTML = crsHTML(r); cr.className = 'crs ' + gradeCls(c, r.pct); cr.title = STATUS[r.status] + (r.reasons.length ? ': ' + r.reasons.join('; ') : '');
   }
@@ -1142,6 +1150,7 @@ function resort() { if (S.view === 'grades' && S.sort.length) { renderGrid(); pa
 
 $('#grid').addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('thead')) e.preventDefault(); });
 $('#grid').addEventListener('click', e => {
+  if (e.target.closest('[data-avgzero]')) { S.avgZero = !S.avgZero; saveUI(); renderGrid(); paintActive(); focusGrid(); return; }
   const th = e.target.closest('thead th[data-key]'); if (th) return headerClick(th.dataset.key, e.shiftKey);
   const st = e.target.closest('tbody th.stu'); if (st) { if (S.editing) commitEdit(0, 0, true); return openSummary(st.parentElement.dataset.sid); }
   const td = e.target.closest('td.cell'); if (!td || td.classList.contains('editing')) return;
