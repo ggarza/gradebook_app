@@ -71,7 +71,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 
 ## Enter grades
 
-- **Grid:** sticky header row; sticky Student, **Avg %** (points earned ÷ possible over the items shown; a switch under the header, remembered per class, chooses **scored only** (default) or **missing = 0**, where a blank counts as 0 once any active student has a score on the item, unless its retest has a score; EX and blank retests never count) and **Course** (course % and letter; tooltip gives the status and reasons) columns. Both are colored by the class's own settings: **red** (tinted cell) below the passing grade, **amber** within the Watch margin above it, **blue** for a B, **green** for an A, plain otherwise. Colors update as grades are typed.
+- **Grid:** sticky header row; sticky Student and **Course** (course % and letter; tooltip gives the status and reasons) columns. Course is colored by the class's own settings: **red** (tinted cell) below the passing grade, **amber** within the Watch margin above it, **blue** for a B, **green** for an A, plain otherwise. Colors update as grades are typed.
 - **Item headers:** name and `/max · graded/total · class average %`. Double-click to edit the item.
 - **Fixed column widths** that never shift when filtering.
 - **Cell marks:** amber background = changed this session; blue dot = changed since last export; amber triangle = note; amber number = over the maximum; italic EX = excused.
