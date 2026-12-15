@@ -656,7 +656,9 @@ function computeCourse(c) {
   const giv = givenSet(c), res = new Map();
   for (const s of c.students) {
     const r = gradeFor(c, s.id, giv);
-    r.letter = letterFor(c, r.pct); r.missing = missingFor(c, s.id, giv);
+    // a blank that drop-lowest leaves out isn't missing: it costs nothing
+    const dropped = new Set(r.cats.flatMap(x => [...x.dropped]));
+    r.letter = letterFor(c, r.pct); r.missing = missingFor(c, s.id, giv).filter(it => !dropped.has(it.id));
     Object.assign(r, riskFor(c, s, r, giv));
     res.set(s.id, r);
   }
@@ -1472,10 +1474,12 @@ function summaryInner(c, s, CG) {
     else if (RT.has(it.id)) {
       const e = effScore(c, s.id, it, RT);
       if (e.v === 'EX') score = '<i>EX (excused)</i>';
+      else if (e.v === '' && dropped) score = '<span class="dim">blank (dropped)</span>';
       else if (e.v === '') score = giv.has(it.id) ? '<span class="miss">missing (0)</span>' : '<span class="dim">not graded yet</span>';
       else { score = `${esc(e.v)} / ${esc(e.from.max)}${e.from !== it ? ` <span class="dim">(from ${esc(e.from.name)}${isScore(v) ? `; first try ${esc(v)}` : ''})</span>` : ''}`; pct = fmtPct(e.f * 100); }
     }
     else if (v === 'EX') score = '<i>EX (excused)</i>';
+    else if (v === '' && dropped) score = '<span class="dim">blank (dropped)</span>';
     else if (v === '') score = giv.has(it.id) ? '<span class="miss">missing (0)</span>' : '<span class="dim">not graded yet</span>';
     else { score = `${esc(v)} / ${esc(it.max)}`; pct = fmtPct(+v / +it.max * 100); }
     return `<tr><td class="${dropped ? 'dropd' : ''}">${esc(it.name)}${dropped ? ' <span class="dim">(dropped)</span>' : ''}${orig ? ` <span class="dim">(retest of ${esc(orig.name)}; the better score counts)</span>` : ''}</td><td class="r ${dropped ? 'dropd' : ''}">${score}</td><td class="r">${pct}</td><td class="r">${st.mean != null ? fmtPct(st.mean) : ''}</td><td>${note ? esc(note.text) : ''}</td></tr>`;

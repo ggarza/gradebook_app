@@ -27,7 +27,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 10. How is the course grade computed? *Categories with a weight %. Each category's average is weighted; categories whose items aren't graded yet are left out and the remaining weights are rescaled.*
 11. How does a blank count? *As 0 once any active classmate has a score on that item ("given"); before that, the item is left out.*
 12. Within a category, how do items combine? *Chosen per category: equal weight per item (default) or total points.*
-13. Drop lowest? *Per category, by percentage; at least one item always counts.*
+13. Drop lowest? *Per category, by percentage; at least one item always counts. A blank item that drop-lowest leaves out isn't missing (not in the missing count, at-risk rules or email lists) and shows as “blank (dropped)” in the summary. Drops can be set at any time (e.g. only at the end of the semester).*
 13a. Retests? *A points item can be marked as the retest of another. Both scores are kept; the original counts as the better of the two (as a percentage). A retest never counts on its own, and a blank retest is never missing.*
 14. Without weights? *Course grade = total points over every given points item.*
 15. Letter grades and passing? *Editable cutoffs A/B/C/D (default 90/80/70/60, F below D); passing is a chosen letter (default C).*
