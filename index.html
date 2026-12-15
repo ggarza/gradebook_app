@@ -712,7 +712,7 @@ function cui() {
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.cols ||= {cats: [], missing: false};
   delete u.review;   // the old Review class tab
-  u.stats ||= {iid: null, sort: {key: 'score', dir: 1}};
+  u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false;
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
   return u;
 }
@@ -1664,14 +1664,16 @@ function renderStats() {
   const srt = u.stats.sort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
   const rank = r => r.kind === 'score' ? (r.pct ?? 0) : r.kind === 'missing' ? -2 : r.kind === 'blank' ? -1 : 1e9;
   const key = r => srt.key === 'course' ? (r.r.pct ?? -1) : rank(r);
-  const list = [...rows].sort((a, b) => srt.key === 'name' ? cmpName(a.s, b.s) * srt.dir : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
+  const noScore = rows.filter(r => r.kind === 'missing' || r.kind === 'blank'), hide = u.stats.hideBlank && noScore.length;
+  const list = rows.filter(r => !hide || !noScore.includes(r)).sort((a, b) => srt.key === 'name' ? cmpName(a.s, b.s) * srt.dir : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
   const cell = r => r.kind === 'score' ? `<td class="r">${esc(r.raw)}</td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td>` : r.kind === 'ex' ? '<td class="r"><i>EX</i></td><td class="r dim">excused</td>' : r.kind === 'missing' ? '<td class="r warn">—</td><td class="r warn">missing</td>' : `<td class="r dim">—</td><td class="r dim">${orig ? '' : 'not yet'}</td>`;
   const table = `<div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th class="sortable" data-sts="name">Student${ar('name')}</th><th class="sortable r" data-sts="score" colspan="2">Score${ar('score')}</th><th class="sortable r" data-sts="course">Course${ar('course')}</th><th></th></tr></thead><tbody>
     ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${fullName(r.s)}</b></td>${cell(r)}<td class="r ${gradeCls(c, r.r.pct)}">${fmtPct(r.r.pct)} ${r.r.pct != null ? esc(r.r.letter) : ''}</td><td class="muted" style="font-size:12.5px">${r.note}</td></tr>`).join('')}
     </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">Click a student for their summary. Dropped students aren't listed. ${HEAT_KEY(c)}</p>`;
   v.innerHTML = `<div class="cards stack" style="max-width:1200px"><div class="card hero">${head}${tiles}${spread}
       ${comp.length ? `<div class="note" style="margin-bottom:0">${comp.join('<br>')}</div>` : ''}</div>
-    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${plural(act.length, 'student')}</span><div class="grow"></div>
+    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${plural(list.length, 'student')}${hide ? ` · ${noScore.length} hidden` : ''}</span>
+      <label class="ctl" title="Hide students with no score on this item (often students who stopped attending). The numbers above never count them anyway."><input type="checkbox" id="stHide" ${u.stats.hideBlank ? 'checked' : ''}> Hide students with no score${noScore.length ? ` (${noScore.length})` : ''}</label><div class="grow"></div>
       ${orig ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email missing (${missing.length})</button>`}
       <button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students below ${pass}% on ${esc(it.name)} selected">✉ Email below passing (${below.length})</button></div>${table}</div></div>`;
   v._list = list.map(r => r.s.id);
@@ -1692,7 +1694,10 @@ $('#v-stats').addEventListener('click', e => {
   }
   const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-stats')._list);
 });
-$('#v-stats').addEventListener('change', e => { if (e.target.id === 'stItem') { cui().stats.iid = e.target.value; save(); renderStats(); } });
+$('#v-stats').addEventListener('change', e => {
+  if (e.target.id === 'stItem') { cui().stats.iid = e.target.value; save(); renderStats(); }
+  else if (e.target.id === 'stHide') { cui().stats.hideBlank = e.target.checked; save(); renderStats(); }
+});
 
 /* ================= Change history ================= */
 const SRC = {typed: 'typed', undo: 'undo', redo: 'redo', import: 'import', merge: 'merge', restore: 'restore', revert: 'revert', move: 'move'};
