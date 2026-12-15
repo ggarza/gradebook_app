@@ -74,6 +74,10 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid .crs{left:306px;border-right:2px solid var(--line2)}
 .grid thead th.avg,.grid thead th.crs{z-index:3;background:var(--panel2);text-align:right}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
+/* Avg % and Course colored by the class's own cutoffs: below passing red, close to passing amber, B blue, A green. */
+.grid td.g-a{color:var(--green)}.grid td.g-b{color:var(--accent)}.grid td.g-near{color:var(--amber)}.grid td.g-fail{color:var(--red)}
+.grid td.g-fail{background:linear-gradient(rgba(255,107,107,.10),rgba(255,107,107,.10)),var(--panel)}
+.grid td.g-a .lt,.grid td.g-b .lt,.grid td.g-near .lt,.grid td.g-fail .lt{color:inherit}
 .grid tbody th.stu{font-weight:400;text-align:left;line-height:1.15;cursor:pointer}
 .grid tbody th.stu:hover .nm{text-decoration:underline}
 .nm{display:block;overflow:hidden;text-overflow:ellipsis}
@@ -902,10 +906,16 @@ function cellHTML(c, s, it) {
   if (note) { cl += ' hasnote'; tips.push('Note: ' + note.text); }
   return `<td class="${cl}" data-iid="${it.id}"${tips.length ? ` title="${esc(tips.join('\n'))}"` : ''}>${esc(v)}</td>`;
 }
+/* Color class for a percentage, from the class's letter cutoffs, passing grade and Watch margin. */
+function gradeCls(c, pct) {
+  if (pct == null) return '';
+  const pass = passPct(c), m = +c.grading.risk.margin || 0, l = letterFor(c, pct);
+  return pct < pass ? 'g-fail' : pct < pass + m ? 'g-near' : l === 'A' ? 'g-a' : l === 'B' ? 'g-b' : '';
+}
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
-  const r = S.CG.res.get(s.id);
-  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="avg">${fmtPct(rowAvg(c, s.id, items))}</td><td class="crs" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
+  const r = S.CG.res.get(s.id), avg = rowAvg(c, s.id, items);
+  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="avg ${gradeCls(c, avg)}">${fmtPct(avg)}</td><td class="crs ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
 }
 function renderGrades() {
   const c = cls();
@@ -977,8 +987,9 @@ function refreshCalcs() {
   const c = cls(); S.CG = computeCourse(c);
   for (const tr of $$('#grid tbody tr[data-sid]')) {
     const sid = tr.dataset.sid, r = S.CG.res.get(sid); if (!r) continue;
-    tr.querySelector('td.avg').textContent = fmtPct(rowAvg(c, sid, S.vis.items));
-    const cr = tr.querySelector('td.crs'); cr.innerHTML = crsHTML(r); cr.title = STATUS[r.status] + (r.reasons.length ? ': ' + r.reasons.join('; ') : '');
+    const av = tr.querySelector('td.avg'), avg = rowAvg(c, sid, S.vis.items);
+    av.textContent = fmtPct(avg); av.className = 'avg ' + gradeCls(c, avg);
+    const cr = tr.querySelector('td.crs'); cr.innerHTML = crsHTML(r); cr.className = 'crs ' + gradeCls(c, r.pct); cr.title = STATUS[r.status] + (r.reasons.length ? ': ' + r.reasons.join('; ') : '');
   }
 }
 function refreshCell(sid, iid) {
