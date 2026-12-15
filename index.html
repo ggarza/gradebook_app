@@ -208,9 +208,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .stat b{display:block;font-size:21px;font-variant-numeric:tabular-nums}
 .stat small{display:block;font-size:11.5px;color:var(--dim)}
 .stat.risk b{color:#ff9d9d}.stat.watch b{color:var(--amber)}
-/* Review class */
-.rv-why{margin:0;padding-left:18px;font-size:12.5px;color:var(--muted)}.rv-why li{margin:1px 0}
-.rv-acts{white-space:nowrap;text-align:right}
+/* Histograms (Course grades, Statistics) */
 .hist{display:flex;align-items:flex-end;gap:2px;height:110px;padding-top:14px;position:relative}
 .hist div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:10.5px;color:var(--muted)}
 .hist i{display:block;width:100%;min-height:1px;border-radius:3px 3px 0 0;background:var(--line2)}
@@ -269,7 +267,7 @@ details summary{cursor:pointer}
 <nav class="tabs" id="tabs">
   <button data-view="grades">Enter grades</button>
   <button data-view="course">Course grades</button>
-  <button data-view="review">Review class</button>
+  <button data-view="stats">Statistics</button>
   <button data-view="emails">Send emails</button>
   <button data-view="setup">Set up class</button>
   <button data-view="bs">Export &amp; import</button>
@@ -296,7 +294,7 @@ details summary{cursor:pointer}
     <div class="statusbar" id="statusbar"></div>
   </section>
   <section id="v-course" class="view"></section>
-  <section id="v-review" class="view"></section>
+  <section id="v-stats" class="view"></section>
   <section id="v-emails" class="view"></section>
   <section id="v-setup" class="view"></section>
   <section id="v-bs" class="view"></section>
@@ -311,7 +309,7 @@ details summary{cursor:pointer}
 'use strict';
 /* ================= Basics ================= */
 const KEY = 'gradebook-v1', AUTO_KEY = KEY + ':auto', BAD_KEY = KEY + ':unreadable';
-const VIEWS = ['grades', 'course', 'review', 'emails', 'setup', 'bs', 'data'];
+const VIEWS = ['grades', 'course', 'stats', 'emails', 'setup', 'bs', 'data'];
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -713,7 +711,8 @@ function cui() {
   u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.cols ||= {cats: [], missing: false};
-  u.review ||= {}; u.review.seen ||= {}; u.review.excl ||= []; u.review.showSeen ??= false;
+  delete u.review;   // the old Review class tab
+  u.stats ||= {iid: null, sort: {key: 'score', dir: 1}};
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
   return u;
 }
@@ -893,6 +892,7 @@ function switchClass(id) {
   DB.cur = id; save(); loadUI(); S.imp = null; renderAll();
 }
 function setView(v) {
+  if (v === 'review') v = 'course';   // the old Review class tab
   if (!VIEWS.includes(v)) v = 'grades';
   if (S.editing) commitEdit(0, 0, true);
   if (v === 'bs' && S.view !== 'bs') S.expSel = null;
@@ -903,7 +903,7 @@ function setView(v) {
   if (v === 'grades') focusGrid();
 }
 function renderView() {
-  ({grades: renderGrades, course: renderCourse, review: renderReview, setup: renderSetup, emails: renderEmails, bs: renderBS, data: renderData})[S.view]();
+  ({grades: renderGrades, course: renderCourse, stats: renderStats, setup: renderSetup, emails: renderEmails, bs: renderBS, data: renderData})[S.view]();
 }
 function renderAll() { renderClassSel(); setSaveState(); renderBanner(); renderView(); }
 /* Shown at the top of Help and on the empty start screen. */
@@ -1396,6 +1396,7 @@ document.addEventListener('keydown', e => {
   const ctl = e.ctrlKey || e.metaKey;
   if (ctl && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (S.editing) commitEdit(0, 0, true); if (DB.classes.length) downloadBackup(); else toast('Nothing to back up yet'); return; }
   if (e.altKey && !ctl && /^Digit[1-7]$/.test(e.code)) { e.preventDefault(); setView(VIEWS[+e.code.slice(5) - 1]); return; }
+  if (S.view === 'stats' && !typing && !ctl && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); statsStep(e.key === 'ArrowLeft' ? -1 : 1); return; }
   if (e.altKey && !ctl && e.code === 'KeyC') { e.preventDefault(); $('#classSel').focus(); return; }
   if (S.view === 'grades' && e.altKey && !ctl && e.code === 'KeyK') { e.preventDefault(); if (S.editing) commitEdit(0, 0, true); toggleColsMenu(); return; }
   if (S.view === 'grades' && e.altKey && !ctl && ['KeyN', 'KeyI', 'KeyR', 'KeyH'].includes(e.code)) {
@@ -1569,130 +1570,129 @@ $('#v-course').addEventListener('click', e => {
 });
 $('#v-course').addEventListener('input', e => { if (e.target.id === 'cgQ') { S.cgQ = e.target.value; const pos = e.target.selectionStart; renderCourse(); const q = $('#cgQ'); q.focus(); q.setSelectionRange(pos, pos); } });
 
-/* ================= Review class view ================= */
-/* Course results as they were at time T: cells changed since T are put back from the change history. */
-function courseAt(c, T) {
-  const g = JSON.parse(JSON.stringify(c.g)), h = histOf(c.id);
-  for (let i = h.length - 1; i >= 0 && h[i].t > T; i--) {
-    const e = h[i]; if (e.k !== 'g') continue;
-    g[e.s] ||= {}; if (e.a == null || e.a === '') delete g[e.s][e.i]; else g[e.s][e.i] = e.a;
-  }
-  return computeCourse({...c, g});
+/* ================= Statistics view ================= */
+const stdev = a => { if (a.length < 2) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1)); };
+const fmtPts = x => x == null ? '—' : String(Math.round(x * 100) / 100);
+/* The item shown: the remembered one, else the last points item anyone has a score on, else the first. */
+function statsItem(c, u) {
+  let it = itemById(c, u.stats.iid);
+  if (!it) { const act = c.students.filter(s => !s.dropped); it = [...c.items].reverse().find(i => i.type === 'num' && act.some(s => isScore(getG(c, s.id, i.id)))) || c.items[0]; u.stats.iid = it?.id || null; }
+  return it;
 }
-const REVIEW_DAYS = 14;
-/* Why a student needs attention: the at-risk / watch reasons, missing items by name, low scores entered recently,
-   and a drop in the course grade over two weeks. sig changes only when something meaningful changes (for "Seen"). */
-function attentionFor(c, s, r, then) {
-  const pass = passPct(c), since = Date.now() - REVIEW_DAYS * 864e5, why = []; let score = 0;
-  for (const x of [...r.reasons, ...r.watch]) if (!/missing item/.test(x)) why.push(x);
-  if (r.status === 'risk') score += 100; else if (r.status === 'watch') score += 30;
-  if (r.missing.length) { why.push(`Missing: ${r.missing.slice(0, 4).map(it => it.name).join(', ')}${r.missing.length > 4 ? ` +${r.missing.length - 4} more` : ''}`); score += 10 * r.missing.length; }
-  const low = c.items.filter(it => it.type === 'num' && isScore(getG(c, s.id, it.id)) && getMod(c, s.id, it.id) > since && +getG(c, s.id, it.id) / (+it.max || 1) * 100 < pass);
-  if (low.length) { why.push(`Low recent score${low.length > 1 ? 's' : ''}: ${low.slice(0, 3).map(it => `${it.name} ${fmtPct(+getG(c, s.id, it.id) / (+it.max || 1) * 100)}`).join(', ')}`); score += 15 * low.length; }
-  const drop = then && then.pct != null && r.pct != null ? then.pct - r.pct : 0;
-  if (drop >= 3) { why.push(`Course grade down ${r1(drop)} points in ${REVIEW_DAYS} days (${fmtPct(then.pct)} → ${fmtPct(r.pct)})`); score += 3 * drop; }
-  const sig = [r.status, r.missing.map(it => it.id).sort().join('.'), low.map(it => it.id).sort().join('.'), Math.floor(drop / 5)].join('|');
-  return {s, r, why, score, sig};
+function statsStep(d) {
+  const c = cls(), u = cui(); if (!c || !u || !c.items.length) return;
+  const i = c.items.indexOf(statsItem(c, u)), j = Math.max(0, Math.min(c.items.length - 1, i + d));
+  if (j === i) return; u.stats.iid = c.items[j].id; save(); renderStats();
 }
-/* Hypothetical course grade if this student scored x% on every remaining item. */
-function gradeIf(c, sid, giv2, rem, x) {
-  const row = {...(c.g[sid] || {})}; for (const it of rem) row[it.id] = String(Math.round(x / 100 * (+it.max || 0) * 100) / 100);
-  return gradeFor({...c, g: {...c.g, [sid]: row}}, sid, giv2).pct;
-}
-/* The lowest % on every remaining item that reaches target (0 if already secured, null if out of reach even at 100%). */
-function neededFor(c, sid, giv2, rem, target) {
-  if ((gradeIf(c, sid, giv2, rem, 0) ?? 0) >= target - 1e-9) return 0;
-  if ((gradeIf(c, sid, giv2, rem, 100) ?? 0) < target - 1e-9) return null;
-  let lo = 0, hi = 100;
-  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if ((gradeIf(c, sid, giv2, rem, m) ?? 0) >= target - 1e-9) hi = m; else lo = m; }
-  return hi;
-}
-function renderReview() {
-  const v = $('#v-review'); const c = cls();
+function renderStats() {
+  const v = $('#v-stats'); const c = cls();
   if (!c) { v.innerHTML = noClassHTML(); return; }
   if (!c.students.length || !c.items.length) { v.innerHTML = needsDataHTML(c); return; }
-  const u = cui(), R = u.review, CG = computeCourse(c), pass = passPct(c), wk = weighted(c), G = c.grading;
-  const act = c.students.filter(s => !s.dropped).sort(cmpName);
-  const then = courseAt(c, Date.now() - REVIEW_DAYS * 864e5);
-  // ---- needs attention
-  const att = act.map(s => attentionFor(c, s, CG.res.get(s.id), then.res.get(s.id))).filter(a => a.why.length).sort((a, b) => b.score - a.score || cmpName(a.s, b.s));
-  for (const sid in R.seen) if (!att.some(a => a.s.id === sid && a.sig === R.seen[sid])) delete R.seen[sid];
-  const open = att.filter(a => R.seen[a.s.id] !== a.sig), seen = att.filter(a => R.seen[a.s.id] === a.sig);
-  const attRow = (a, isSeen) => `<tr data-rvs="${a.s.id}"${isSeen ? ' class="dropped"' : ''}><td><b class="click" data-rv="sum" title="Open the summary">${fullName(a.s)}</b><div><span class="pill ${a.r.status}">${STATUS[a.r.status]}</span></div></td>
-     <td class="r ${gradeCls(c, a.r.pct)}">${fmtPct(a.r.pct)} ${a.r.pct != null ? esc(a.r.letter) : ''}</td>
-     <td><ul class="rv-why">${a.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul></td>
-     <td class="rv-acts"><button class="btn small" data-rv="email" title="Write to this student (Send emails)">✉ Email</button> <button class="btn small" data-rv="sum">Summary</button> ${isSeen ? '<button class="btn small ghost" data-rv="unseen" title="Put back in the list">Unmark</button>' : '<button class="btn small ghost" data-rv="seen" title="Hide until something changes (a new missing item, a new low score, a bigger drop or a new status)">✓ Seen</button>'}</td></tr>`;
-  const attHTML = `<div class="card hero"><div class="row"><h2>Needs attention</h2><span class="muted">${open.length ? plural(open.length, 'student') : 'nobody right now'}${seen.length ? ` · ${seen.length} marked seen` : ''}</span><div class="grow"></div>
-      ${open.length ? `<button class="btn" data-rv="emailall">✉ Email these ${open.length}</button>` : ''}</div>
-    <p class="sub">Most urgent first: at risk or on watch, missing work, low scores entered in the last ${REVIEW_DAYS} days, and course grades that dropped 3 or more points since ${esc(new Date(Date.now() - REVIEW_DAYS * 864e5).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}))}. <b>Seen</b> hides a student until something new comes up.</p>
-    ${open.length ? `<div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Student</th><th class="r">Course</th><th>Why</th><th></th></tr></thead><tbody>${open.map(a => attRow(a, false)).join('')}</tbody></table></div>` : '<div class="note" style="margin:0">Nothing needs attention. 🎉</div>'}
-    ${seen.length ? `<div style="margin-top:8px"><button class="btn small ghost" data-rv="toggleseen">${R.showSeen ? 'Hide' : 'Show'} ${plural(seen.length, 'student')} marked seen</button></div>${R.showSeen ? `<div class="tblwrap" style="max-height:none;margin-top:6px"><table class="list"><tbody>${seen.map(a => attRow(a, true)).join('')}</tbody></table></div>` : ''}` : ''}</div>`;
-  // ---- class at a glance
-  const pcts = act.map(s => CG.res.get(s.id).pct).filter(x => x != null);
-  const bins = Array.from({length: 11}, (_, i) => ({lo: i === 0 ? 0 : 45 + i * 5, hi: i === 0 ? 50 : 50 + i * 5, n: 0}));
-  for (const p of pcts) { const b = p < 50 ? bins[0] : bins[Math.min(10, Math.floor((p - 50) / 5) + 1)]; b.n++; }
-  const maxN = Math.max(1, ...bins.map(b => b.n)), avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null;
-  const med = pcts.length ? [...pcts].sort((a, b) => a - b)[Math.floor((pcts.length - 1) / 2)] : null;
-  const ar = assignRows(c, CG).filter(r => r.flags.length && !r.rt).sort((a, b) => (a.mean ?? 1e9) - (b.mean ?? 1e9)).slice(0, 5);
-  const counts = {risk: 0, watch: 0, ok: 0, none: 0}; for (const s of act) counts[CG.res.get(s.id).status]++;
-  const glanceHTML = `<div class="card"><div class="row"><h2>Class at a glance</h2><span class="muted">${plural(act.length, 'student')}</span></div>
-    <div class="two" style="gap:20px">
-      <div><h3 style="margin-top:4px">Course grades</h3>
-        <div class="hist">${bins.map(b => `<div title="${b.lo === 0 ? 'Below 50%' : b.hi > 100 ? '95% and up' : `${b.lo}–${b.hi}%`}: ${plural(b.n, 'student')}">${b.n ? `<span>${b.n}</span>` : ''}<i class="${gradeCls(c, Math.min(b.hi, 100) - 0.01)}" style="height:${Math.round(b.n / maxN * 80)}px"></i></div>`).join('')}</div>
-        <div class="hist-x">${bins.map(b => `<span>${b.lo === 0 ? '<50' : b.lo}</span>`).join('')}</div>
-        <p class="dim" style="font-size:12.5px;margin:8px 0 0">Average ${fmtPct(avg)} · median ${fmtPct(med)} · <span class="bad">${counts.risk} at risk</span> · <span class="warn">${counts.watch} watch</span> · ${counts.ok} on track. Cutoffs: ${LETTERS.map(l => `${l} ${+G.cut[l]}`).join(', ')}; passing ${esc(G.pass)} (${pass}%).</p></div>
-      <div><h3 style="margin-top:4px">Assignments to look at</h3>
-        ${ar.length ? `<table class="list"><tbody>${ar.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b></td><td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}</tbody></table>
-          <p class="dim" style="font-size:12.5px;margin:6px 0 0">Worst class average first. Full list: Course grades → Check assignments.</p>` : '<p class="muted">No assignment stands out.</p>'}</div>
-    </div></div>`;
-  // ---- endgame: what's needed on the items still to come, and borderline letters
-  const cand = c.items.filter(it => it.type === 'num' && !retestOrig(c, it) && !CG.giv.has(it.id) && (!wk.length || wk.some(k => k.name === it.cat)));
-  const excl = new Set(R.excl.filter(id => cand.some(it => it.id === id))); R.excl = [...excl];
-  const rem = cand.filter(it => !excl.has(it.id)), giv2 = new Set([...CG.giv, ...rem.map(it => it.id)]);
-  const targets = [...LETTERS].reverse().map(l => ({l, pct: +G.cut[l]}));
-  const need = rem.length ? act.map(s => {
-    const r = CG.res.get(s.id), best = gradeIf(c, s.id, giv2, rem, 100), worst = gradeIf(c, s.id, giv2, rem, 0);
-    return {s, r, best, worst, pass: neededFor(c, s.id, giv2, rem, pass), lt: targets.map(t => ({...t, x: neededFor(c, s.id, giv2, rem, t.pct)}))};
-  }).sort((a, b) => (b.pass ?? 999) - (a.pass ?? 999) || cmpName(a.s, b.s)) : [];
-  const nx = x => x == null ? '<span class="bad" title="Out of reach even with 100% on everything left">—</span>' : x === 0 ? '<span class="ok" title="Already secured, even with 0 on everything left">✓</span>' : `${Math.ceil(x)}%`;
-  const cantPass = need.filter(n => n.pass == null).length;
-  const border = act.map(s => { const r = CG.res.get(s.id); if (r.pct == null) return null; const t = targets.find(t => r.pct < t.pct && t.pct - r.pct <= 1); return t ? {s, r, t, gap: t.pct - r.pct} : null; }).filter(Boolean).sort((a, b) => a.gap - b.gap);
-  const endHTML = `<div class="card"><div class="row"><h2>Endgame</h2><span class="muted">${rem.length ? plural(rem.length, 'item') + ' still to come' : 'no items left to plan for'}</span></div>
-    <p class="sub">What each student needs to score (the same percentage on every item still to come) to pass or reach each letter, using your weights and drops. Items still to come are points items nobody has a score on yet${wk.length ? ', in weighted categories' : ''}; add the final exam in Set up class if it isn't there yet.</p>
-    ${cand.length ? `<div class="row" style="margin-bottom:8px"><span class="lbl">Count</span>${cand.map(it => `<button class="chip ${excl.has(it.id) ? '' : 'on'}" data-rvx="${it.id}" title="Click to ${excl.has(it.id) ? 'include' : 'leave out'}">${esc(it.name)}</button>`).join('')}</div>` : ''}
-    ${need.length ? `${cantPass ? `<div class="note bad" style="margin-top:0"><b>${plural(cantPass, 'student')}</b> can't reach passing (${pass}%) even with 100% on everything left.</div>` : ''}
-      <div class="tblwrap"><table class="list"><thead><tr><th>Student</th><th class="r">Now</th><th class="r" title="With 0 on everything left">Worst</th><th class="r" title="With 100% on everything left">Best</th>${targets.map(t => `<th class="r" title="Needed for ${t.l} (${t.pct}%)">${t.l === G.pass ? `<b>${t.l}</b> (pass)` : t.l}</th>`).join('')}</tr></thead><tbody>
-      ${need.map(n => `<tr class="click" data-sum="${n.s.id}"><td><b>${fullName(n.s)}</b></td><td class="r ${gradeCls(c, n.r.pct)}">${fmtPct(n.r.pct)}</td><td class="r muted">${fmtPct(n.worst)}</td><td class="r muted">${fmtPct(n.best)}</td>${n.lt.map(t => `<td class="r ${t.pct === pass ? (n.pass == null ? 'g-fail' : '') : ''}">${nx(t.x)}</td>`).join('')}</tr>`).join('')}
-      </tbody></table></div>
-      <p class="dim" style="font-size:12.5px;margin:6px 0 0">✓ = already secured · — = out of reach · otherwise the score needed on each remaining item. Click a student for their summary.</p>`
-      : `<p class="muted" style="margin:0">${cand.length ? 'Every item still to come is left out above.' : 'Every points item already has scores, so there is nothing left to plan for.'}</p>`}
-    <h3>Borderline letters</h3>
-    ${border.length ? `<table class="list"><tbody>${border.map(b => `<tr class="click" data-sum="${b.s.id}"><td><b>${fullName(b.s)}</b></td><td class="r">${fmtPct(b.r.pct)} ${esc(b.r.letter)}</td><td class="warn">${r1(b.gap)} below ${esc(b.t.l)} (${b.t.pct}%)</td></tr>`).join('')}</tbody></table>`
-      : '<p class="muted" style="margin:0">Nobody is within 1 point below a letter cutoff.</p>'}</div>`;
-  v.innerHTML = `<div class="cards stack">${attHTML}${glanceHTML}${endHTML}</div>`;
-  v._att = open.map(a => a.s.id); v._all = act.map(s => s.id);
+  const u = cui(), it = statsItem(c, u), CG = computeCourse(c), pass = passPct(c), RT = retestMap(c), orig = retestOrig(c, it);
+  const act = c.students.filter(s => !s.dropped), ix = c.items.indexOf(it), num = it.type === 'num', max = +it.max || 0;
+  const given = num && (orig ? act.some(s => isScore(getG(c, s.id, it.id))) : CG.giv.has(it.id));
+  // ---- one row per student
+  const rows = act.map(s => {
+    const raw = getG(c, s.id, it.id), r = CG.res.get(s.id), row = {s, r, raw, pct: null, kind: 'blank', note: ''};
+    if (raw === 'EX') row.kind = 'ex';
+    else if (raw !== '') { row.kind = 'score'; if (num && max) row.pct = +raw / max * 100; }
+    if (num) {
+      if (orig) { const o = getG(c, s.id, orig.id); if (isScore(o) && row.kind === 'score') row.note = `${esc(orig.name)}: ${fmtPct(+o / (+orig.max || 1) * 100)}${row.pct > +o / (+orig.max || 1) * 100 ? ' · retest counts' : ''}`; else if (row.kind === 'blank') row.note = 'didn\'t retake'; }
+      else {
+        const e = effScore(c, s.id, it, RT); if (e.from !== it && isScore(e.v)) row.note = `${esc(e.from.name)} counts (${fmtPct(e.f * 100)})`;
+        if (row.kind === 'blank' && e.v === '') { row.kind = given ? 'missing' : 'blank'; }
+        const cr = r.cats.find(x => x.k.name === it.cat); if (cr && cr.dropped.has(it.id)) row.note = (row.note ? row.note + ' · ' : '') + 'dropped (lowest)';
+      }
+    }
+    return row;
+  });
+  const sc = rows.filter(r => r.kind === 'score'), pcts = sc.map(r => r.pct).filter(x => x != null), pts = num ? sc.map(r => +r.raw) : [];
+  const missing = rows.filter(r => r.kind === 'missing'), ex = rows.filter(r => r.kind === 'ex'), blank = rows.filter(r => r.kind === 'blank');
+  const below = rows.filter(r => r.pct != null && round1(r.pct) < pass);
+  const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null, avgPts = pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : null;
+  // ---- header: item picker
+  const cats = [...new Set(c.items.map(i => i.cat || ''))];
+  const pick = `<select id="stItem" title="The item to look at (← → step through)">${cats.map(k => `<optgroup label="${esc(k || 'No category')}">${c.items.filter(i => (i.cat || '') === k).map(i => `<option value="${i.id}" ${i === it ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+  const head = `<div class="row" style="flex-wrap:wrap"><h2>Statistics</h2>
+      <button class="btn small" data-st="prev" ${ix ? '' : 'disabled'} title="Previous item (←)">‹</button>${pick}<button class="btn small" data-st="next" ${ix < c.items.length - 1 ? '' : 'disabled'} title="Next item (→)">›</button>
+      <span class="muted">${num ? `out of ${fmtPts(max)}` : 'comment item'}${it.cat ? ` · ${esc(it.cat)}` : ''}${orig ? ` · retest of ${esc(orig.name)}` : ''}</span><div class="grow"></div>
+      <button class="btn" data-st="open" title="Open this column in Enter grades">Open in Enter grades</button></div>`;
+  if (!num) {
+    const vals = new Map(); for (const r of sc) vals.set(r.raw, (vals.get(r.raw) || 0) + 1);
+    v.innerHTML = `<div class="cards stack" style="max-width:1100px"><div class="card hero">${head}
+      <div class="stats"><div class="stat"><span>Filled in</span><b>${sc.length}</b><small>of ${act.length}</small></div><div class="stat"><span>Blank</span><b>${blank.length}</b></div></div>
+      ${vals.size ? `<table class="list"><thead><tr><th>Value</th><th class="r">Students</th></tr></thead><tbody>${[...vals].sort((a, b) => b[1] - a[1] || natCmp(a[0], b[0])).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="r">${n}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing entered yet.</p>'}</div></div>`;
+    return;
+  }
+  // ---- summary numbers
+  const hi = pts.length ? Math.max(...pts) : null, lo = pts.length ? Math.min(...pts) : null, sd = stdev(pcts), md = median(pcts);
+  const who = (rs, w) => rs.length ? ` title="${esc(w)}: ${esc(rs.map(r => plainName(r.s)).join(', '))}"` : '';
+  const tile = (lbl, val, sub, cls2 = '', tip = '') => `<div class="stat ${cls2}"${tip}><span>${lbl}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const tiles = `<div class="stats">
+    ${tile('Graded', sc.length, `of ${act.length}${ex.length ? ` · ${ex.length} EX` : ''}`)}
+    ${tile('Average', `<span class="tag ${gradeCls(c, avg)}">${fmtPct(avg)}</span>`, avgPts != null ? `${fmtPts(round1(avgPts))} / ${fmtPts(max)} points` : '')}
+    ${tile('Median', fmtPct(md), md != null ? `${fmtPts(round1(md / 100 * max))} points` : '')}
+    ${tile('Spread', sd != null ? `±${r1(sd)}` : '—', 'standard deviation, % points')}
+    ${tile('High', fmtPts(hi), hi != null && max ? fmtPct(hi / max * 100) : '', '', who(sc.filter(r => +r.raw === hi), 'High'))}
+    ${tile('Low', fmtPts(lo), lo != null && max ? fmtPct(lo / max * 100) : '', '', who(sc.filter(r => +r.raw === lo), 'Low'))}
+    ${tile('Below passing', below.length, sc.length ? `${Math.round(below.length / sc.length * 100)}% of graded · under ${pass}%` : `under ${pass}%`, below.length ? 'risk' : '', who(below, 'Below passing'))}
+    ${orig ? tile('Didn\'t retake', blank.length, 'never missing') : tile('Missing', missing.length, given ? 'blank, counts as 0' : 'not graded yet', missing.length ? 'watch' : '', who(missing, 'Missing'))}
+  </div>`;
+  // ---- spread: histogram, letters, exact scores
+  const dist = [...LETTERS, 'F'].map(l => [l, pcts.filter(p => letterFor(c, p) === l).length]), maxD = Math.max(1, ...dist.map(d => d[1]));
+  const exact = new Map(); for (const p of pts) exact.set(p, (exact.get(p) || 0) + 1);
+  const spread = pcts.length ? `<div class="two" style="gap:20px">
+      <div><h3 style="margin-top:4px">Scores</h3>${histHTML(c, pcts, 'student')}</div>
+      <div><h3 style="margin-top:4px">Letters</h3><div class="dist">${dist.map(([l, n]) => `<div title="${plural(n, 'student')} with ${l}"><span>${n}</span><i style="height:${Math.round(n / maxD * 40)}px"></i><span>${l}</span></div>`).join('')}</div>
+        ${exact.size <= 20 ? `<h3>Each score</h3><div class="chips">${[...exact].sort((a, b) => b[0] - a[0]).map(([p, n]) => `<span class="chip" style="cursor:default" title="${plural(n, 'student')} scored ${fmtPts(p)}">${fmtPts(p)}<b>${n}</b></span>`).join('')}</div>` : ''}</div>
+    </div>` : '<p class="muted" style="margin:0">No scores yet.</p>';
+  // ---- compared with the rest of its category, and retests
+  const comp = [];
+  const peers = c.items.filter(i => i.type === 'num' && i.cat === it.cat && !retestOrig(c, i) && CG.giv.has(i.id)).map(i => ({i, m: itemStats(c, i).mean})).filter(p => p.m != null);
+  if (!orig && peers.length > 1 && avg != null) {
+    const others = peers.filter(p => p.i !== it), om = others.reduce((a, p) => a + p.m, 0) / others.length, rank = [...peers].sort((a, b) => b.m - a.m).findIndex(p => p.i === it) + 1;
+    comp.push(`Compared with the other ${plural(others.length, esc(it.cat) + ' item')}: their class average is ${fmtPct(om)}, so this one is <b class="${avg >= om ? 'ok' : 'warn'}">${avg >= om ? '+' : ''}${r1(avg - om)} points</b>${rank ? ` (${rank === 1 ? 'highest' : rank === peers.length ? 'lowest' : `${rank} of ${peers.length}`} in ${esc(it.cat)})` : ''}.`);
+  }
+  const pair = (o, r) => { const out = []; for (const s of act) { const a = getG(c, s.id, o.id), b = getG(c, s.id, r.id); if (isScore(a) && isScore(b)) out.push(+b / (+r.max || 1) * 100 - +a / (+o.max || 1) * 100); } return out; };
+  for (const [o, r] of orig ? [[orig, it]] : (RT.get(it.id) || []).map(r => [it, r])) {
+    const d = pair(o, r); if (!d.length) { comp.push(`${esc(r.name)}: nobody has both scores yet.`); continue; }
+    const up = d.filter(x => x > 0).length;
+    comp.push(`${esc(r.name)}: ${plural(d.length, 'student')} took both; ${up} improved, average change <b class="${d.reduce((a, b) => a + b, 0) >= 0 ? 'ok' : 'warn'}">${d.reduce((a, b) => a + b, 0) / d.length >= 0 ? '+' : ''}${r1(d.reduce((a, b) => a + b, 0) / d.length)} points</b>. The higher score counts.`);
+  }
+  // ---- students
+  u.stats.sort ||= {key: 'score', dir: 1};
+  const srt = u.stats.sort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
+  const rank = r => r.kind === 'score' ? (r.pct ?? 0) : r.kind === 'missing' ? -2 : r.kind === 'blank' ? -1 : 1e9;
+  const key = r => srt.key === 'course' ? (r.r.pct ?? -1) : rank(r);
+  const list = [...rows].sort((a, b) => srt.key === 'name' ? cmpName(a.s, b.s) * srt.dir : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
+  const cell = r => r.kind === 'score' ? `<td class="r">${esc(r.raw)}</td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td>` : r.kind === 'ex' ? '<td class="r"><i>EX</i></td><td class="r dim">excused</td>' : r.kind === 'missing' ? '<td class="r warn">—</td><td class="r warn">missing</td>' : `<td class="r dim">—</td><td class="r dim">${orig ? '' : 'not yet'}</td>`;
+  const table = `<div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th class="sortable" data-sts="name">Student${ar('name')}</th><th class="sortable r" data-sts="score" colspan="2">Score${ar('score')}</th><th class="sortable r" data-sts="course">Course${ar('course')}</th><th></th></tr></thead><tbody>
+    ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${fullName(r.s)}</b></td>${cell(r)}<td class="r ${gradeCls(c, r.r.pct)}">${fmtPct(r.r.pct)} ${r.r.pct != null ? esc(r.r.letter) : ''}</td><td class="muted" style="font-size:12.5px">${r.note}</td></tr>`).join('')}
+    </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">Click a student for their summary. Dropped students aren't listed. ${HEAT_KEY(c)}</p>`;
+  v.innerHTML = `<div class="cards stack" style="max-width:1200px"><div class="card hero">${head}${tiles}${spread}
+      ${comp.length ? `<div class="note" style="margin-bottom:0">${comp.join('<br>')}</div>` : ''}</div>
+    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${plural(act.length, 'student')}</span><div class="grow"></div>
+      ${orig ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email missing (${missing.length})</button>`}
+      <button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students below ${pass}% on ${esc(it.name)} selected">✉ Email below passing (${below.length})</button></div>${table}</div></div>`;
+  v._list = list.map(r => r.s.id);
 }
-$('#v-review').addEventListener('click', e => {
-  const c = cls(), u = cui(); if (!c || !u) return; const R = u.review;
-  const gc = e.target.closest('tr[data-gocol]'); if (gc) return goToColumn(gc.dataset.gocol);
-  const x = e.target.closest('[data-rvx]'); if (x) { const id = x.dataset.rvx; R.excl = R.excl.includes(id) ? R.excl.filter(i => i !== id) : [...R.excl, id]; save(); return renderReview(); }
-  const b = e.target.closest('[data-rv]');
+$('#v-stats').addEventListener('click', e => {
+  const c = cls(), u = cui(); if (!c || !u) return;
+  const h = e.target.closest('[data-sts]'); if (h) { const k = h.dataset.sts, s = u.stats.sort; if (s.key === k) s.dir *= -1; else u.stats.sort = {key: k, dir: 1}; save(); return renderStats(); }
+  const b = e.target.closest('[data-st]');
   if (b) {
-    const a = b.dataset.rv, sid = b.closest('[data-rvs]')?.dataset.rvs;
-    const emailTo = ids => { S.emSel = new Set(ids); const E = u.em; E.filter = 'all'; E.mode = 'each'; setView('emails'); toast(`${plural(ids.length, 'student')} selected for email`); };
-    if (a === 'sum') openSummary(sid, $('#v-review')._all);
-    else if (a === 'email') emailTo([sid]);
-    else if (a === 'emailall') emailTo($('#v-review')._att || []);
-    else if (a === 'toggleseen') { R.showSeen = !R.showSeen; save(); renderReview(); }
-    else if (a === 'seen' || a === 'unseen') {
-      const CG = computeCourse(c), s = stuById(c, sid);
-      if (a === 'seen') { R.seen[sid] = attentionFor(c, s, CG.res.get(sid), courseAt(c, Date.now() - REVIEW_DAYS * 864e5).res.get(sid)).sig; save(); renderReview(); toast(`${plainName(s)} marked seen`, {action: {label: 'Undo', fn: () => { delete R.seen[sid]; save(); renderReview(); }}}); }
-      else { delete R.seen[sid]; save(); renderReview(); }
+    const a = b.dataset.st, it = itemById(c, u.stats.iid);
+    if (a === 'prev') statsStep(-1); else if (a === 'next') statsStep(1);
+    else if (a === 'open' && it) goToColumn(it.id);
+    else if ((a === 'emmiss' || a === 'emlow') && it) {
+      const E = u.em; E.iid = it.id; E.filter = a === 'emmiss' ? 'missing' : 'below'; if (a === 'emlow') E.pct = passPct(c);
+      S.emSel = null; save(); setView('emails');
     }
     return;
   }
-  const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-review')._all);
+  const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-stats')._list);
 });
+$('#v-stats').addEventListener('change', e => { if (e.target.id === 'stItem') { cui().stats.iid = e.target.value; save(); renderStats(); } });
 
 /* ================= Change history ================= */
 const SRC = {typed: 'typed', undo: 'undo', redo: 'redo', import: 'import', merge: 'merge', restore: 'restore', revert: 'revert', move: 'move'};
@@ -3600,6 +3600,7 @@ function keysDialog() {
     ${r('<kbd>Esc</kbd> in a pop-up', 'Close it (a search box with text is cleared first)')}
     ${r(`<kbd>${ALT}1</kbd>–<kbd>7</kbd>`, 'Switch tabs')}
     ${r(`<kbd>${ALT}C</kbd>`, 'Jump to the Class menu')}
+    ${r('<kbd>←</kbd> <kbd>→</kbd> in Statistics', 'Previous / next item')}
     ${r('Click a column header', 'Sort; click again to reverse, a third time to clear. <kbd>Shift</kbd>+click adds a second sort.')}
     ${r('Click the Student header', 'Last name A–Z, Z–A, then first name A–Z, Z–A, then clear')}
     ${r('Click a student\'s name', 'Their summary')}
