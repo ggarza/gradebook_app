@@ -2313,9 +2313,25 @@ function planImport() {
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
     if (c) it = c.items.find(x => x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
-    return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null)};
+    return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null), newName: null, newCat: null};
   });
   I.dupCols = an.cols.filter(col => col.dup);
+}
+/* A new item's name and category: what was typed in the preview, else the column's name and its automatic category. */
+const impNewName = p => (p.newName ?? p.col.base).trim();
+const impNewCat = p => (p.newCat ?? '').trim() || autoCat(impNewName(p));
+/* Why the new items' names can't be used (null = fine): blank, already in the class, or the same as another new item. */
+function impNameProblem(I, c) {
+  const seen = new Set();
+  for (const p of I.items) {
+    if (!p.include || p.mapTo !== 'new') continue;
+    const n = impNewName(p);
+    if (!n) return 'a new item needs a name';
+    if (c && c.items.some(x => normN(x.name) === normN(n))) return `there's already an item named “${n}”`;
+    if (seen.has(normN(n))) return `two new items are both named “${n}”`;
+    seen.add(normN(n));
+  }
+  return null;
 }
 /* Why a file can't be imported straight away (null = nothing to decide). */
 function importNeedsReview() {
@@ -2327,6 +2343,10 @@ function importNeedsReview() {
   if (I.near.some(Boolean)) return 'some names need confirming';
   if (!I.items.some(p => p.include)) return 'no grade columns were found';
   if (I.items.some(p => p.include && p.mapTo === 'new' && p.col.type === 'num' && !p.col.max)) return 'a new item needs its “out of”';
+  const np = impNameProblem(I, c); if (np) return np;
+  // a file that would add several items (e.g. a grading app's export with every quiz) gets a look first: you may want only one column
+  const nNew = I.items.filter(p => p.include && p.mapTo === 'new').length;
+  if (nNew > 1) return `it would add ${nNew} new items`;
   if (cells.conflicts.length) return `${plural(cells.conflicts.length, 'grade differs', 'grades differ')} from what's here`;
   if (cells.bad) return `${plural(cells.bad, 'value')} couldn't be read`;
   if (!cells.fills.length) return 'nothing new to import';
@@ -2382,9 +2402,10 @@ function renderImportCard() {
     const maxCell = p.mapTo === 'new' && p.col.type === 'num'
       ? `<input type="number" class="sm" data-max="${k}" min="0.01" step="any" value="${esc(p.max ?? 100)}" ${p.include ? '' : 'disabled'}>${p.col.max ? '' : ' <span class="warn" style="font-size:12px" title="The header doesn\'t say; check it">check</span>'}`
       : it && it.type === 'num' ? `<span class="muted">${esc(it.max)}</span>` : '<span class="dim">—</span>';
-    return `<tr><td><input type="checkbox" data-inc="${k}" ${p.include ? 'checked' : ''}></td><td>${esc(p.col.base)}${p.col.header !== p.col.base ? `<div class="dim" style="font-size:11.5px">${esc(p.col.header)}</div>` : ''}${p.col.n ? '' : '<div class="dim" style="font-size:11.5px">empty column</div>'}</td>
+    return `<tr><td style="white-space:nowrap"><input type="checkbox" data-inc="${k}" ${p.include ? 'checked' : ''} aria-label="Import this column"> <button class="btn small ghost" data-imp="only" data-k="${k}" title="Import only this column (unchecks the others)">Only</button></td><td>${esc(p.col.base)}${p.col.header !== p.col.base ? `<div class="dim" style="font-size:11.5px">${esc(p.col.header)}</div>` : ''}${p.col.n ? '' : '<div class="dim" style="font-size:11.5px">empty column</div>'}</td>
       <td>${p.col.type === 'num' ? 'Points' : 'Comment'}</td>
-      <td><select data-map="${k}" ${p.include ? '' : 'disabled'}><option value="new">New item “${esc(p.col.base)}”</option>${opts.map(x => `<option value="${x.id}" ${p.mapTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td><td class="r">${maxCell}</td></tr>`;
+      <td><select data-map="${k}" ${p.include ? '' : 'disabled'}><option value="new" ${p.mapTo === 'new' ? 'selected' : ''}>＋ New item</option>${opts.length ? `<optgroup label="Existing items">${opts.map(x => `<option value="${x.id}" ${p.mapTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}</select>
+        ${p.mapTo === 'new' && p.include ? `<div class="row" style="margin-top:5px;gap:6px;flex-wrap:nowrap"><input type="text" data-nname="${k}" value="${esc(p.newName ?? p.col.base)}" placeholder="Item name" aria-label="New item name" style="width:170px">${p.col.type === 'num' ? `<input type="text" data-ncat="${k}" list="impCatList" value="${esc(p.newCat ?? '')}" placeholder="${esc(autoCat(impNewName(p)) || 'Category')}" aria-label="Category" title="Category (blank = automatic from the name)" style="width:130px">` : ''}</div>${c && impNewName(p) && c.items.some(x => normN(x.name) === normN(impNewName(p))) ? `<div class="warn" style="font-size:12px;margin-top:3px">There's already an item with this name: rename it, or pick it above.</div>` : ''}` : ''}</td><td class="r">${maxCell}</td></tr>`;
   }).join('');
   const nm = s => `${fullName(s)}${(s.last || s.first) && s.username ? ` <span class="dim">${esc(dispUser(s))}</span>` : ''}`;
   const nearRows = an.students.map((f, ri) => I.near[ri] ? `<tr><td><input type="checkbox" data-near="${ri}" ${I.near[ri].on ? 'checked' : ''}></td><td>${nm(f)}</td><td class="dim">in the file</td><td>↔</td><td><b>${fullName(stuById(c, I.near[ri].sid))}</b></td><td class="dim">in this class</td></tr>` : '').join('');
@@ -2408,7 +2429,8 @@ function renderImportCard() {
    ${nearRows ? `<div class="note warn" style="margin-top:8px">Close but not identical names. Checked = same person; unchecked rows are listed as unmatched.</div><div class="tblwrap"><table class="list"><tbody>${nearRows}</tbody></table></div>` : ''}
    ${I.missing.length && an.kind === 'brightspace' ? `<div class="note warn"><b>${I.missing.length}</b> student${I.missing.length === 1 ? ' is' : 's are'} in this class but not in the file (dropped in Brightspace?). Nothing changes for them; use <b>Check for drops</b> in Set up class to review.<details><summary class="muted">Show</summary><div style="margin-top:6px">${I.missing.map(nm).join('<br>')}</div></details></div>` : I.missing.length ? `<p class="dim" style="margin:6px 0 0;font-size:12.5px">${plural(I.missing.length, 'student')} in this class ${I.missing.length === 1 ? 'isn\'t' : 'aren\'t'} in the file; nothing changes for them.</p>` : ''}</div>
    <h3>Grade columns</h3>
-   ${I.items.length ? `<div class="tblwrap"><table class="list"><thead><tr><th>Import</th><th>Column in the file</th><th>Type</th><th>Goes into</th><th class="r">Out of</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : '<div class="muted">No grade columns found.</div>'}
+   <datalist id="impCatList">${[...new Set([...(c ? c.grading.cats.map(k => k.name) : []), ...I.items.filter(p => p.include && p.mapTo === 'new' && p.col.type === 'num').map(impNewCat)])].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+   ${I.items.length ? `<div class="tblwrap"><table class="list"><thead><tr><th style="white-space:nowrap">Import <button class="btn small ghost" data-imp="all" title="Check every column that has scores">All</button><button class="btn small ghost" data-imp="none" title="Uncheck every column">None</button></th><th>Column in the file</th><th>Type</th><th>Goes into <span class="dim" style="font-weight:400">(pick an item, or ＋ New item to name one)</span></th><th class="r">Out of</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : '<div class="muted">No grade columns found.</div>'}
    ${an.skipped.length || I.dupCols.length ? `<details style="margin-top:8px"><summary class="muted">${plural(an.skipped.length + I.dupCols.length, 'column')} not imported</summary><table class="list" style="margin-top:6px">${an.skipped.map(s => `<tr><td>${esc(s.h)}</td><td class="dim">${esc(s.why)}</td></tr>`).join('')}${I.dupCols.map(col => `<tr><td>${esc(col.header)}</td><td class="dim">duplicate column</td></tr>`).join('')}</table></details>` : ''}
    <h3>Grades</h3>
    <div>Fills <b>${cells.fills.length}</b> blank cell${cells.fills.length === 1 ? '' : 's'} · <b>${cells.same}</b> already match${cells.bad ? ` · <span class="warn">${cells.bad} value${cells.bad === 1 ? '' : 's'} that aren't scores skipped</span>` : ''}${nNewItems ? ` · adds <b>${nNewItems}</b> grade item${nNewItems === 1 ? '' : 's'}` : ''}. Blank cells in the file never erase a grade here.${an.kind === 'brightspace' ? '' : ' Imported grades are marked as not yet exported to Brightspace.'}</div>
@@ -2418,6 +2440,7 @@ function renderImportCard() {
 }
 function applyImport(quick = false) {
   const I = S.imp, an = I.an; const cells = computeImportCells();
+  const np = impNameProblem(I, impClass(I)); if (np) { toast(np[0].toUpperCase() + np.slice(1), {warn: true}); return false; }
   let c, snap = null, created = false;
   if (I.target === 'new') {
     const name = (I.newName || '').trim(); if (!name) { toast('Name the new class', {warn: true}); return false; }
@@ -2438,7 +2461,7 @@ function applyImport(quick = false) {
   for (const p of I.items) {
     if (!p.include) continue;
     let it = p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    if (!it) { it = {id: uid(), name: p.col.base, cat: autoCat(p.col.base), type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
+    if (!it) { it = {id: uid(), name: impNewName(p), cat: p.col.type === 'num' ? impNewCat(p) : autoCat(impNewName(p)), type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
     if (p.col.bs) { it.bsHeader = p.col.header; it.bsName = p.col.base; }
     iidFor.set(p.col.i, it.id);
   }
@@ -2469,7 +2492,11 @@ let impDlg = null;
 function paintImport() {
   if (!impDlg || !S.imp) return;
   const b = $('.dlg-b', impDlg), st = b.scrollTop;
+  // keep focus in a typed field (new item name, category, out of) so Tab isn't lost on re-render
+  const a = document.activeElement, k = a && b.contains(a) && ['nname', 'ncat', 'max'].find(x => a.dataset[x] != null);
+  const sel = k ? `[data-${k}="${a.dataset[k]}"]` : null;
   b.innerHTML = renderImportCard(); b.scrollTop = st;
+  if (sel) { const el = $(sel, b); if (el) el.focus({preventScroll: true}); }
 }
 function importDialog() {
   if (impDlg) impDlg.close();
@@ -2482,6 +2509,8 @@ function importDialog() {
       b.addEventListener('click', e => {
         const x = e.target.closest('[data-imp]'); if (!x) return;
         if (x.dataset.imp === 'allapp' || x.dataset.imp === 'allbs') { for (const c of S.imp._cells.conflicts) S.imp.choice.set(c.key, x.dataset.imp === 'allapp' ? 'app' : 'bs'); paintImport(); }
+        else if (x.dataset.imp === 'only') { S.imp.items.forEach((p, k) => { p.include = k === +x.dataset.k; }); paintImport(); }
+        else if (x.dataset.imp === 'all' || x.dataset.imp === 'none') { for (const p of S.imp.items) p.include = x.dataset.imp === 'all' && p.col.n > 0; paintImport(); }
       });
       b.addEventListener('change', e => {
         const t = e.target, I = S.imp; if (!I) return;
@@ -2493,8 +2522,14 @@ function importDialog() {
         else if (t.dataset.cf != null) I.choice.set(t.dataset.cf, t.value);
         else if (t.dataset.near != null) { I.near[+t.dataset.near].on = t.checked; paintImport(); }
         else if (t.dataset.max != null) I.items[+t.dataset.max].max = Math.max(0.01, +t.value || 100);
+        else if (t.dataset.nname != null || t.dataset.ncat != null) paintImport();
       });
-      b.addEventListener('input', e => { if (e.target.id === 'impNewName' && S.imp) S.imp.newName = e.target.value; });
+      b.addEventListener('input', e => {
+        const t = e.target, I = S.imp; if (!I) return;
+        if (t.id === 'impNewName') I.newName = t.value;
+        else if (t.dataset.nname != null) { const p = I.items[+t.dataset.nname]; p.newName = t.value; const ci = $(`[data-ncat="${t.dataset.nname}"]`, b); if (ci) ci.placeholder = autoCat(impNewName(p)) || 'Category'; }
+        else if (t.dataset.ncat != null) I.items[+t.dataset.ncat].newCat = t.value;
+      });
     },
     onClose: () => { impDlg = null; S.imp = null; }});
 }
