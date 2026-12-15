@@ -71,6 +71,14 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .grid thead th.stu{z-index:3;background:var(--panel2)}
 .grid .crs{position:sticky;z-index:1;background:var(--panel);text-align:right;font-variant-numeric:tabular-nums;left:230px;border-right:2px solid var(--line2)}
 .grid thead th.crs{z-index:3;background:var(--panel2);text-align:right}
+/* Optional columns (Columns ▾): pinned after Course; the thick line moves to the last pinned column. */
+.grid .xc{position:sticky;z-index:1;background:var(--panel);text-align:right;font-variant-numeric:tabular-nums}
+.grid thead th.xc{z-index:3;background:var(--panel2);text-align:right}
+.grid .pinend{border-right:2px solid var(--line2)}.grid .crs.pinmid{border-right:1px solid var(--line)}
+.grid td.xc.warn{color:var(--amber)}
+.colsmenu{position:absolute;z-index:20;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.45);min-width:230px}
+.colsmenu h4{margin:6px 0 4px;font-size:12px;color:var(--muted);font-weight:600}.colsmenu h4:first-child{margin-top:0}
+.colsmenu label{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13.5px;cursor:pointer}.colsmenu .dim{font-size:12px}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
 /* Course grades heatmap and assignment check: the same colors as tinted cells. */
 table.list td.g-a{color:var(--green);background:rgba(62,207,142,.12)}table.list td.g-b{color:var(--accent);background:rgba(91,157,255,.12)}
@@ -101,7 +109,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .cellin{width:100%;height:100%;border:0!important;border-radius:0!important;background:#0b1a33!important;padding:0 8px!important;text-align:inherit;box-shadow:none!important}
 /* Move finished students to the bottom: dimmed rows (the selected cell and the name stay bright), divider above the first finished row. */
 .grid tr.done td.cell:not(.active){opacity:.45}
-.grid tr.done td.crs,.grid tr.done td.crs .lt{color:var(--dim)}
+.grid tr.done td.crs,.grid tr.done td.crs .lt,.grid tr.done td.xc{color:var(--dim)}
 .grid tr.firstdone>th,.grid tr.firstdone>td{border-top:2px solid var(--amber)}
 .grid td.emptyrow{text-align:left;color:var(--muted);padding:18px;height:auto;white-space:normal;position:sticky;left:0}
 .arrow{color:var(--accent);margin-left:4px;font-size:11px}
@@ -276,6 +284,7 @@ details summary{cursor:pointer}
       <label class="ctl">Only missing <select id="missingSel"></select></label>
       <label class="ctl" id="droppedCtl"><input type="checkbox" id="showDropped"> Show dropped</label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
+      <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide extra columns: category averages and Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
       <button class="btn small ghost" id="clearF">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
     </div>
@@ -692,6 +701,7 @@ function cui() {
   const u = DB.ui.cls[c.id] ||= {};
   u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
+  u.cols ||= {cats: [], missing: false};
   u.review ||= {}; u.review.seen ||= {}; u.review.excl ||= []; u.review.showSeen ??= false;
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
   return u;
@@ -885,7 +895,7 @@ function computeVis() {
   const ws = fold(S.stuQ).split(/\s+/).filter(Boolean);
   if (ws.length) stu = stu.filter(s => { const h = fold([s.first, s.last, s.username, s.email, s.orgId].join(' ')); return ws.every(w => h.includes(w)); });
   if (S.missing) { if (itemById(c, S.missing)) stu = stu.filter(s => getG(c, s.id, S.missing) === ''); else S.missing = ''; }
-  S.sort = S.sort.filter(k => ['name', 'first', 'course'].includes(k.key) || itemById(c, k.key));
+  S.sort = S.sort.filter(k => ['name', 'first', 'course', 'missing'].includes(k.key) || itemById(c, k.key) || (k.key.startsWith('cat:') && c.grading.cats.some(x => 'cat:' + x.id === k.key)));
   if (S.sort.length) {
     const idx = new Map(c.students.map((s, i) => [s.id, i]));
     stu.sort((a, b) => { for (const k of S.sort) { const r = cmpBy(c, k.key, a, b, items) * k.dir; if (r) return r; } return idx.get(a.id) - idx.get(b.id); });
@@ -906,6 +916,8 @@ function cmpBy(c, key, a, b, items) {
   if (key === 'name') return cmpName(a, b);
   if (key === 'first') { const x = a.first || sortName(a)[0], y = b.first || sortName(b)[0]; return natCmp(x, y) || cmpName(a, b); }
   if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
+  if (key === 'missing') return S.CG.res.get(a.id).missing.length - S.CG.res.get(b.id).missing.length;
+  if (key.startsWith('cat:')) { const k = c.grading.cats.find(x => 'cat:' + x.id === key); const x = catResult(c, a.id, S.CG.giv, k).pct, y = catResult(c, b.id, S.CG.giv, k).pct; return (x ?? -1) - (y ?? -1); }
   const it = itemById(c, key); const x = getG(c, a.id, key), y = getG(c, b.id, key);
   if (it.type === 'num') return (numVal(x) - numVal(y)) || 0;
   if (x === '' && y !== '') return -1; if (y === '' && x !== '') return 1; return natCmp(x, y);
@@ -942,7 +954,7 @@ function gradeCls(c, pct) {
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
   const r = S.CG.res.get(s.id);
-  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}${isDone(c, s.id) ? ' done' : ''}${S.firstDone === s.id ? ' firstdone' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="crs ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
+  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}${isDone(c, s.id) ? ' done' : ''}${S.firstDone === s.id ? ' firstdone' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="crs${S.xc?.length ? ' pinmid' : ''} ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${(S.xc || []).map((x, i) => { const v = xcCell(c, s, x, r); return `<td class="xc${i === S.xc.length - 1 ? ' pinend' : ''} ${v.cls}" data-x="${x.key}" style="left:${W.stu + W.crs + i * W_X}px" title="${esc(v.tip)}">${esc(v.txt)}</td>`; }).join('')}${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
 }
 function renderGrades() {
   const c = cls();
@@ -995,18 +1007,55 @@ function nextUnfinished() {
   if (!nx) { toast('That was the last student in this list'); paintActive(); return; }
   S.act = {sid: nx.id, iid: S.act.iid}; paintActive(); saveUI(); selMoved(prev);
 }
+/* ---- optional columns ---- */
+const W_X = 84;
+/* The optional columns that are on, in Columns-menu order: one per chosen category (same number the course grade uses), then Missing. */
+function extraCols(c) {
+  const u = cui(); if (!u) return [];
+  const on = new Set(u.cols.cats);
+  const cols = c.grading.cats.filter(k => on.has(k.id) && c.items.some(it => it.type === 'num' && it.cat === k.name)).map(k => ({key: 'cat:' + k.id, k}));
+  if (u.cols.missing) cols.push({key: 'missing'});
+  return cols;
+}
+function xcHead(c, x) {
+  if (x.key === 'missing') return {label: 'Missing', meta: 'count as 0', tip: 'Items with a blank that counts as 0 (EX, dropped items and exams with a retest score don\'t count). Click to sort.'};
+  const k = x.k, w = +k.weight;
+  return {label: k.name, meta: w ? `${w}%${+k.drop ? ` · drop ${k.drop}` : ''}` : 'not weighted', tip: `${k.name} average, the same number the course grade uses (${k.mode === 'points' ? 'total points' : 'equal weight per item'}${+k.drop ? `, lowest ${k.drop} dropped` : ''}, retests count when higher, EX left out, blanks count as 0 once anyone has a score)${w ? '' : '. This category has no weight, so it isn\'t part of the course grade'}. Click to sort.`};
+}
+/* One optional cell: its value, color and a tooltip listing the items behind it. */
+function xcCell(c, s, x, r) {
+  if (x.key === 'missing') { const n = r.missing.length; return {txt: n ? String(n) : '', cls: n ? 'warn' : '', tip: n ? 'Missing: ' + r.missing.map(it => it.name).join(', ') : 'Nothing missing'}; }
+  const cr = catResult(c, s.id, S.CG.giv, x.k);
+  const tip = cr.rows.length ? cr.rows.map(rw => `${rw.it.name}: ${rw.v === '' ? 'missing (0)' : rw.v + '/' + rw.from.max}${rw.from !== rw.it ? ` (${rw.from.name})` : ''}${cr.dropped.has(rw.it.id) ? ' (dropped)' : ''}`).join('\n') : 'No graded items yet';
+  return {txt: fmtPct(cr.pct), cls: gradeCls(c, cr.pct), tip: `${x.k.name} ${fmtPct(cr.pct)}\n${tip}`};
+}
+function renderColsMenu() {
+  const c = cls(), m = $('#colsMenu'); if (!c || !m) return; const u = cui();
+  const cats = c.grading.cats.filter(k => c.items.some(it => it.type === 'num' && it.cat === k.name));
+  m.innerHTML = `<h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
+    <h4>Other</h4><label><input type="checkbox" data-xmiss ${u.cols.missing ? 'checked' : ''}>Missing count</label>
+    <div class="dim" style="margin-top:6px">Pinned next to Course, remembered for this class.</div>`;
+}
+function toggleColsMenu(open) {
+  const m = $('#colsMenu'); open ??= m.hidden;
+  if (open) { renderColsMenu(); m.hidden = false; m.querySelector('input')?.focus(); } else { m.hidden = true; }
+}
 function renderGrid() {
   computeVis();
   const c = cls(), g = $('#grid'); const {stu, items} = S.vis;
-  const width = W.stu + W.crs + items.reduce((a, it) => a + (it.type === 'num' ? W.num : W.text), 0);
+  const XC = extraCols(c); S.xc = XC;
+  const width = W.stu + W.crs + XC.length * W_X + items.reduce((a, it) => a + (it.type === 'num' ? W.num : W.text), 0);
   g.style.width = width + 'px';
+  $('#gridwrap').style.scrollPaddingLeft = (W.stu + W.crs + XC.length * W_X) + 'px';
   const wk = weighted(c).length;
-  let h = `<colgroup><col style="width:${W.stu}px"><col style="width:${W.crs}px">` + items.map(it => `<col style="width:${it.type === 'num' ? W.num : W.text}px">`).join('') + '</colgroup>';
+  const xLeft = i => W.stu + W.crs + i * W_X, xEnd = i => i === XC.length - 1 ? ' pinend' : '';
+  let h = `<colgroup><col style="width:${W.stu}px"><col style="width:${W.crs}px">${XC.map(() => `<col style="width:${W_X}px">`).join('')}` + items.map(it => `<col style="width:${it.type === 'num' ? W.num : W.text}px">`).join('') + '</colgroup>';
   h += `<thead><tr><th class="stu" data-key="name" title="Click to sort: last name A–Z, last name Z–A, first name A–Z, first name Z–A, then back to the class order. Click a student's name to open their summary.">Student${arrowFor('name')}<div class="imeta">${stu.length} shown</div></th>
-    <th class="crs" data-key="course" title="${wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
+    <th class="crs${XC.length ? ' pinmid' : ''}" data-key="course" title="${wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
+    + XC.map((x, i) => { const hd = xcHead(c, x); return `<th class="xc${xEnd(i)}" style="left:${xLeft(i)}px" data-key="${x.key}" title="${esc(hd.tip)}"><div class="iname">${esc(hd.label)}${arrowFor(x.key)}</div><div class="imeta">${esc(hd.meta)}</div></th>`; }).join('')
     + items.map(it => thItem(c, it)).join('') + '</tr></thead><tbody>';
   h += stu.map(s => rowHTML(c, s, items)).join('');
-  if (!stu.length) h += `<tr><td class="emptyrow" colspan="${items.length + 2}">No students match these filters. Press <kbd>Esc</kbd> to clear the searches.</td></tr>`;
+  if (!stu.length) h += `<tr><td class="emptyrow" colspan="${items.length + 2 + XC.length}">No students match these filters. Press <kbd>Esc</kbd> to clear the searches.</td></tr>`;
   h += '</tbody>';
   g.innerHTML = h;
   if (!stu.some(s => s.id === S.act.sid)) S.act.sid = stu[0]?.id || null;
@@ -1045,7 +1094,8 @@ function refreshCalcs() {
   const c = cls(); S.CG = computeCourse(c);
   for (const tr of $$('#grid tbody tr[data-sid]')) {
     const sid = tr.dataset.sid, r = S.CG.res.get(sid); if (!r) continue;
-    const cr = tr.querySelector('td.crs'); cr.innerHTML = crsHTML(r); cr.className = 'crs ' + gradeCls(c, r.pct); cr.title = STATUS[r.status] + (r.reasons.length ? ': ' + r.reasons.join('; ') : '');
+    const cr = tr.querySelector('td.crs'); cr.innerHTML = crsHTML(r); cr.className = 'crs' + (S.xc?.length ? ' pinmid ' : ' ') + gradeCls(c, r.pct);
+    (S.xc || []).forEach((x, i) => { const td = tr.querySelector(`td.xc[data-x="${x.key}"]`); if (!td) return; const v = xcCell(c, stuById(c, sid), x, r); td.textContent = v.txt; td.title = v.tip; td.className = `xc${i === S.xc.length - 1 ? ' pinend' : ''} ${v.cls}`; }); cr.title = STATUS[r.status] + (r.reasons.length ? ': ' + r.reasons.join('; ') : '');
   }
 }
 function refreshCell(sid, iid) {
@@ -1229,6 +1279,15 @@ $('#catChips').addEventListener('click', e => {
 $('#missingSel').addEventListener('change', e => { S.missing = e.target.value; renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); selMoved(S.act.sid); } focusGrid(); });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
+$('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
+$('#colsMenu').addEventListener('change', e => {
+  const u = cui(); if (!u) return; const t = e.target;
+  if (t.dataset.xcat) u.cols.cats = t.checked ? [...new Set([...u.cols.cats, t.dataset.xcat])] : u.cols.cats.filter(id => id !== t.dataset.xcat);
+  else if (t.hasAttribute('data-xmiss')) u.cols.missing = t.checked;
+  save(); renderGrid(); paintActive(false);
+});
+$('#colsMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleColsMenu(false); focusGrid(); } });
+document.addEventListener('click', e => { const m = $('#colsMenu'); if (m && !m.hidden && !e.target.closest('#colsMenu,#colsBtn')) m.hidden = true; });
 $('#clearF').addEventListener('click', () => { S.cats.clear(); S.missing = ''; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
 $('#resortBtn').addEventListener('click', resort);
 $('#statusbar').addEventListener('click', e => {
@@ -1290,6 +1349,7 @@ document.addEventListener('keydown', e => {
   if (ctl && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (S.editing) commitEdit(0, 0, true); if (DB.classes.length) downloadBackup(); else toast('Nothing to back up yet'); return; }
   if (e.altKey && !ctl && /^Digit[1-7]$/.test(e.code)) { e.preventDefault(); setView(VIEWS[+e.code.slice(5) - 1]); return; }
   if (e.altKey && !ctl && e.code === 'KeyC') { e.preventDefault(); $('#classSel').focus(); return; }
+  if (S.view === 'grades' && e.altKey && !ctl && e.code === 'KeyK') { e.preventDefault(); if (S.editing) commitEdit(0, 0, true); toggleColsMenu(); return; }
   if (S.view === 'grades' && e.altKey && !ctl && ['KeyN', 'KeyI', 'KeyR', 'KeyH'].includes(e.code)) {
     e.preventDefault(); if (S.editing) commitEdit(0, 0, true);
     if (e.code === 'KeyR') resort(); else if (e.code === 'KeyH') historyDialog(); else if (!S.act.sid) return; else if (e.code === 'KeyN') { if (S.act.iid) noteDialog(S.act.sid, S.act.iid); } else openSummary(S.act.sid);
@@ -3435,6 +3495,7 @@ function keysDialog() {
     ${r(`<kbd>I</kbd> or <kbd>${ALT}I</kbd>`, 'The selected student\'s summary')}
     ${r(`<kbd>H</kbd> / <kbd>${ALT}H</kbd>`, 'Change history for the selected cell / the whole class (Revert, Move)')}
     ${r(`<kbd>${ALT}R</kbd>`, 'Re-sort the rows after editing')}
+    ${r(`<kbd>${ALT}K</kbd>`, 'Columns menu: show category averages or the Missing count next to Course')}
     ${r(`<kbd>${CMD}Z</kbd>`, 'Undo (grades and notes)')}
     ${r(`<kbd>${CMD}${isMac ? '⇧' : 'Shift+'}Z</kbd> <kbd>${CMD}Y</kbd>`, 'Redo')}
     ${r(`<kbd>${CMD}S</kbd>`, 'Download a backup')}
