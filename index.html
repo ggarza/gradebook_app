@@ -83,6 +83,7 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 /* Course grades heatmap and assignment check: the same colors as tinted cells. */
 table.list td.g-a{color:var(--green);background:rgba(62,207,142,.12)}table.list td.g-b{color:var(--accent);background:rgba(91,157,255,.12)}
 table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.list td.g-fail{color:var(--red);background:rgba(255,107,107,.14)}
+.tag.g-a{color:var(--green)}.tag.g-b{color:var(--accent)}.tag.g-near{color:var(--amber)}.tag.g-fail{color:var(--red)}
 /* Course and scores colored by the class's own cutoffs (above-max scores keep their own amber): below passing red, close to passing amber, B blue, A green. */
 .grid td.g-a{color:var(--green)}.grid td.g-b{color:var(--accent)}.grid td.g-near{color:var(--amber)}.grid td.g-fail{color:var(--red)}
 .grid td.g-fail{background:linear-gradient(rgba(255,107,107,.10),rgba(255,107,107,.10)),var(--panel)}
@@ -2424,19 +2425,36 @@ function fillWith(str, map, dropIfBlank) {
   const lines = String(str).split('\n').filter(l => !(l.match(/\{(\w+)\}/g) || []).some(t => { const k = t.slice(1, -1).toLowerCase(); return dropIfBlank.includes(k) && !map[k]; }));
   return lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => map[k.toLowerCase()] ?? m).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
 }
-function emItem(c, E) { return itemById(c, E.iid); }
+/* The Item menu can also pick the Enter grades extra columns: a category average ('cat:<id>', type 'avg') or the Missing count
+   ('missing', type 'mcount'). They behave like an item: {item} is their name, Below N% and Missing filter on them. */
+const emCats = c => c.grading.cats.filter(k => c.items.some(it => it.type === 'num' && it.cat === k.name));
+function emItem(c, E) {
+  if (E.iid === 'missing') return {id: 'missing', name: 'Missing items', type: 'mcount'};
+  if (String(E.iid).startsWith('cat:')) { const k = emCats(c).find(x => 'cat:' + x.id === E.iid); return k ? {id: E.iid, name: `${k.name} average`, type: 'avg', k} : null; }
+  return itemById(c, E.iid);
+}
+/* One student's value for the chosen item or column: v (as shown), pct (null if none), blank (counts as missing). */
+function emVal(c, s, it, CG) {
+  const r = CG.res.get(s.id);
+  if (it.type === 'avg') { const pct = catResult(c, s.id, CG.giv, it.k).pct; return {v: pct == null ? '' : fmtPct(pct), pct, blank: r.missing.some(m => m.cat === it.k.name)}; }
+  if (it.type === 'mcount') { const n = r.missing.length; return {v: String(n), pct: null, blank: n > 0}; }
+  const v = getG(c, s.id, it.id);
+  return {v, pct: it.type === 'num' && isScore(v) ? +v / +it.max * 100 : null, blank: v === ''};
+}
 function stuMap(c, s, E, CG) {
-  const it = emItem(c, E), r = CG.res.get(s.id), v = it ? getG(c, s.id, it.id) : '';
+  const it = emItem(c, E), r = CG.res.get(s.id), v = it && it.type !== 'avg' && it.type !== 'mcount' ? getG(c, s.id, it.id) : '';
+  const ev = it ? emVal(c, s, it, CG) : null;
   return {first: s.first || s.last || plainName(s), last: s.last || '', name: plainName(s), class: c.name, item: it?.name || '',
-    score: isScore(v) ? v : (it?.type === 'text' ? v : ''), max: it?.type === 'num' ? String(it.max) : '',
-    percent: it?.type === 'num' && isScore(v) ? r1(+v / +it.max * 100).replace(/\.0$/, '') + '%' : '',
+    score: it?.type === 'avg' ? (ev.pct != null ? r1(ev.pct) : '') : it?.type === 'mcount' ? ev.v : isScore(v) ? v : (it?.type === 'text' ? v : ''),
+    max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '',
+    percent: ev && ev.pct != null ? r1(ev.pct).replace(/\.0$/, '') + '%' : '',
     course: r.pct != null ? fmtPct(r.pct) : '', letter: r.pct != null ? r.letter : '',
     missing: r.missing.map(i => i.name).join(', ') || 'none', ...DB.me, special: (c.special || '').trim()};
 }
 const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : '', ...DB.me, special: (c.special || '').trim()};
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
   return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
@@ -2446,15 +2464,15 @@ function emlText(to, bcc, subject, body) {
 }
 function emState(c) {
   const E = cui().em;
-  if (!itemById(c, E.iid)) { const giv = givenSet(c); const g = c.items.filter(it => it.type === 'num' && giv.has(it.id)); E.iid = (g[g.length - 1] || c.items.find(it => it.type === 'num') || c.items[0] || {}).id || null; }
+  if (!emItem(c, E)) { const giv = givenSet(c); const g = c.items.filter(it => it.type === 'num' && giv.has(it.id)); E.iid = (g[g.length - 1] || c.items.find(it => it.type === 'num') || c.items[0] || {}).id || null; }
   if (E.coursePct == null) E.coursePct = passPct(c);
+  if (E.iid === 'missing' && E.filter === 'below') E.filter = 'missing';   // a count has no "below N%"
   return E;
 }
 function emGroups(c, E, CG) {
   const act = c.students.filter(s => !s.dropped), it = emItem(c, E);
-  const pctOf = s => { if (!it || it.type !== 'num') return null; const v = getG(c, s.id, it.id); return isScore(v) ? +v / +it.max * 100 : null; };
-  return {all: act, missing: it ? act.filter(s => getG(c, s.id, it.id) === '') : [],
-    below: act.filter(s => { const p = pctOf(s); return p != null && p < +E.pct; }),
+  return {all: act, missing: it ? act.filter(s => emVal(c, s, it, CG).blank) : [],
+    below: it ? act.filter(s => { const p = emVal(c, s, it, CG).pct; return p != null && round1(p) < +E.pct; }) : [],
     course: act.filter(s => { const p = CG.res.get(s.id).pct; return p != null && p < +E.coursePct; }),
     risk: act.filter(s => CG.res.get(s.id).status === 'risk')};
 }
@@ -2467,7 +2485,7 @@ function logEmail(c, sids, via, subject, mode, E) {
   const t = curTpl(), last = c.emails[c.emails.length - 1], iid = usesItem(E) ? E.iid : null;
   if (last && last.subject === subject && last.mode === mode && last.iid === iid && Date.now() - last.at < 10 * 60e3 && last.to.length === sids.length && sids.every(k => last.to.includes(k))) {
     if (!last.via.split(', ').includes(via)) last.via += ', ' + via;
-  } else c.emails.push({id: uid(), at: Date.now(), iid, item: iid ? itemById(c, iid)?.name || '' : '', tpl: t?.title || '', subject, to: sids, mode, via});
+  } else c.emails.push({id: uid(), at: Date.now(), iid, item: iid ? emItem(c, E)?.name || '' : '', tpl: t?.title || '', subject, to: sids, mode, via});
   save(); setTimeout(renderEmRight, 300);
 }
 function renderEmails() {
@@ -2617,17 +2635,23 @@ function renderEmRight() {
   const itemCtx = usesItem(E);
   const tag = s => {
     const r = CG.res.get(s.id), parts = [];
-    if (it && (E.filter === 'below' || E.filter === 'missing' || itemCtx)) { const v = getG(c, s.id, it.id); parts.push(`<span class="tag" title="${esc(it.name)}">${v === '' ? 'missing' : esc(it.type === 'num' && isScore(v) ? v + '/' + it.max : v)}</span>`); }
+    if (it && (E.filter === 'below' || E.filter === 'missing' || itemCtx)) {
+      const ev = emVal(c, s, it, CG), v = ev.v;
+      const txt = it.type === 'mcount' ? `${v} missing` : it.type === 'avg' ? `${it.k.name} ${v || '—'}` : v === '' ? 'missing' : it.type === 'num' && isScore(v) ? v + '/' + it.max : v;
+      parts.push(`<span class="tag ${it.type === 'avg' ? gradeCls(c, ev.pct) : ''}" title="${esc(it.name)}${it.type === 'mcount' && ev.blank ? ': ' + esc(CG.res.get(s.id).missing.map(m => m.name).join(', ')) : ''}">${esc(txt)}</span>`);
+    }
     if (r.pct != null) parts.push(`<span class="tag" title="Course grade">${fmtPct(r.pct)} ${esc(r.letter)}</span>`);
     if (r.status === 'risk' || r.status === 'watch') parts.push(`<span class="pill ${r.status}">${STATUS[r.status]}</span>`);
     const m = it && mailedAbout(c, s.id, it.id); if (m && itemCtx) parts.push(`<span class="tag sent" title="Emailed about ${esc(it.name)} ${esc(fmtDate(m.at))}: ${esc(m.subject)}">✉ sent</span>`);
     return parts.join(' ');
   };
-  const noteFor = s => it ? getNote(c, s.id, it.id) : null;
-  const chips = [['all', 'All', G.all.length], ['missing', `Missing ${it ? it.name : '—'}`, G.missing.length], ['below', `Below ${+E.pct}% on ${it ? it.name : '—'}`, G.below.length], ['course', `Course grade below ${+E.coursePct}%`, G.course.length], ['risk', 'At risk', G.risk.length]];
+  const noteFor = s => it && it.type !== 'avg' && it.type !== 'mcount' ? getNote(c, s.id, it.id) : null;
+  const missLbl = !it ? 'Missing —' : it.type === 'avg' ? `Missing work in ${it.k.name}` : it.type === 'mcount' ? 'Missing anything' : `Missing ${it.name}`;
+  const chips = [['all', 'All', G.all.length], ['missing', missLbl, G.missing.length], ...(it && it.type === 'mcount' ? [] : [['below', `Below ${+E.pct}% on ${it ? it.name : '—'}`, G.below.length]]), ['course', `Course grade below ${+E.coursePct}%`, G.course.length], ['risk', 'At risk', G.risk.length]];
   let h = `<h2>Recipients</h2>
     <div class="row" style="margin:8px 0">
-      <label class="ctl">Item <select id="emItem">${c.items.map(x => `<option value="${x.id}" ${x.id === E.iid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label class="ctl">Item <select id="emItem"><optgroup label="Grade items">${c.items.map(x => `<option value="${x.id}" ${x.id === E.iid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>
+        <optgroup label="Averages and counts (Enter grades columns)">${emCats(c).map(k => `<option value="cat:${k.id}" ${'cat:' + k.id === E.iid ? 'selected' : ''}>${esc(k.name)} average</option>`).join('')}<option value="missing" ${E.iid === 'missing' ? 'selected' : ''}>Missing count</option></optgroup></select></label>
       <label class="ctl">Score below <input type="number" class="sm" id="emPct" min="0" max="200" value="${+E.pct}">%</label>
       <label class="ctl">Course grade below <input type="number" class="sm" id="emCoursePct" min="0" max="200" value="${+E.coursePct}">%</label></div>
     <div class="chips" style="margin-bottom:8px">${chips.map(([k, l, n]) => `<button class="chip ${E.filter === k ? 'on' : ''}" data-emf="${k}" title="${k === 'all' ? 'List every student (your selection is kept)' : 'List and select these students'}">${esc(l)}<b>${n}</b></button>`).join('')}</div>
