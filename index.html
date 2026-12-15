@@ -668,7 +668,7 @@ function computeCourse(c) {
 /* ================= Session state (per class, remembered) ================= */
 const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), missing: '', showDropped: false, sort: [], sortStale: false,
   act: {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(), vis: {stu: [], items: []}, CG: null,
-  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: ''};
+  imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null};
 function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
@@ -681,7 +681,7 @@ function loadUI() {
   const u = cui();
   Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), missing: u ? u.missing : '', showDropped: u ? u.showDropped : false,
     sort: u ? clone(u.sort) : [], sortStale: false, act: u && u.act ? {...u.act} : {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(),
-    expSel: null, emSel: null, emQ: '', emLast: null, cgQ: ''});
+    expSel: null, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null});
   $('#stuQ').value = ''; $('#itemQ').value = S.itemQ;
 }
 function saveUI() {
@@ -1535,10 +1535,15 @@ function renderSetup() {
   if (!c) { v.innerHTML = noClassHTML(); return; }
   syncCats(c);
   const act = c.students.filter(s => !s.dropped).length, dropped = c.students.length - act;
+  for (const id of [...S.itemSel]) if (!itemById(c, id)) S.itemSel.delete(id);
+  const catOpts = (cur, extra = '') => catNames(c).map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('') + extra;
+  const NEWCAT = '<option value="__newcat__">＋ New category…</option>';
   const itemsRows = c.items.map((it, i) => {
-    const st = itemStats(c, it);
-    return `<tr data-id="${it.id}"><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
-      <td><b>${esc(it.name)}</b>${retestOrig(c, it) ? ` <span class="dim" style="font-size:12px">retest of ${esc(retestOrig(c, it).name)}</span>` : ''}</td><td>${esc(it.cat)}</td><td>${it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
+    const st = itemStats(c, it), orig = retestOrig(c, it);
+    const catCell = orig ? `<span title="A retest is always in its original's category">${esc(it.cat)}</span>`
+      : `<select data-icat aria-label="Category of ${esc(it.name)}" style="max-width:170px;padding:3px 6px">${catOpts(it.cat, NEWCAT)}</select>`;
+    return `<tr data-id="${it.id}"><td><input type="checkbox" data-isel ${S.itemSel.has(it.id) ? 'checked' : ''} aria-label="Select ${esc(it.name)}"></td><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
+      <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}</td><td>${catCell}</td><td>${it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
       <td class="r">${st.n}/${st.total}${st.mean != null ? ' · ' + fmtPct(st.mean) : ''}</td>
       <td>${it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
       <td class="r"><button class="btn small" data-act="edit">Edit</button></td></tr>`;
@@ -1547,9 +1552,10 @@ function renderSetup() {
       <td class="r">${s.dropped ? `<span class="tag chg">dropped${s.droppedAt ? ' ' + esc(new Date(s.droppedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})) : ''}</span> ` : ''}<button class="btn small" data-act="sum">Summary</button> <button class="btn small" data-act="sedit">Edit</button> <button class="btn small ghost" data-act="drop">${s.dropped ? 'Restore' : 'Drop'}</button></td></tr>`).join('');
   v.innerHTML = `<div class="cards stack">
    ${courseCardHTML(c)}
-   <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}<button class="btn primary" data-act="add">＋ Add item</button></div>
-     <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in.</p>
-     ${c.items.length ? `<div class="tblwrap" id="itemsWrap"><table class="list"><thead><tr><th class="r">Order</th><th>Name</th><th>Category</th><th>Type</th><th class="r">Out of</th><th class="r">Graded · avg</th><th>Brightspace</th><th></th></tr></thead><tbody>${itemsRows}</tbody></table></div>` : '<div class="drop">No grade items yet. Add one, or import a Brightspace CSV.</div>'}
+   <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn primary" data-act="add">＋ Add item</button></div>
+     <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in.</p>
+     ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts('', NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
+     ${c.items.length ? `<div class="tblwrap" id="itemsWrap"><table class="list"><thead><tr><th><input type="checkbox" data-iselall ${S.itemSel.size && S.itemSel.size === c.items.length ? 'checked' : ''} aria-label="Select all items" title="Select all"></th><th class="r">Order</th><th>Name</th><th>Category</th><th>Type</th><th class="r">Out of</th><th class="r">Graded · avg</th><th>Brightspace</th><th></th></tr></thead><tbody>${itemsRows}</tbody></table></div>` : '<div class="drop">No grade items yet. Add one, or import a Brightspace CSV.</div>'}
    </div>
    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${act}${dropped ? ' + ' + dropped + ' dropped' : ''}</span><div class="grow"></div><button class="btn" data-act="drops" ${c.students.length ? '' : 'disabled'}>Check for drops…</button><button class="btn primary" data-act="sadd">＋ Add student</button></div>
      <p class="sub">Brightspace matches students by Username (or OrgDefinedId), so keep those as Brightspace has them. Dropping hides a student and leaves them out of exports and class statistics; their grades are kept.</p>
@@ -1623,6 +1629,8 @@ $('#v-setup').addEventListener('click', e => {
   if (a === 'add') itemDialog(null);
   else if (a === 'edit') itemDialog(tr.dataset.id);
   else if (a === 'up' || a === 'down') moveItemBy(c, tr.dataset.id, a === 'up' ? (e.shiftKey ? -1e6 : -1) : (e.shiftKey ? 1e6 : 1), a);
+  else if (a === 'byname') assignByNameDialog(c);
+  else if (a === 'selclear') { S.itemSel.clear(); renderSetupKeep(); }
   else if (a === 'sadd') studentDialog(null);
   else if (a === 'sedit') studentDialog(tr.dataset.sid);
   else if (a === 'sum') openSummary(tr.dataset.sid);
@@ -1717,6 +1725,73 @@ $('#v-setup').addEventListener('pointerdown', e => {
   document.addEventListener('keydown', onKey, true);
 });
 
+/* ---- item categories ---- */
+const catNames = c => [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat).filter(Boolean)])];
+/* A retest always sits in its original's category. */
+function followRetests(c) { for (const it of c.items) { const o = retestOrig(c, it); if (o) it.cat = o.cat; } }
+/* Put items in a category (a new name creates it); their retests follow. Offers Undo. */
+function setItemsCat(c, ids, cat) {
+  cat = String(cat || '').trim(); if (!cat) return;
+  const before = new Map(c.items.map(x => [x.id, x.cat])), want = new Set(ids);
+  for (const it of c.items) if (want.has(it.id) && !retestOrig(c, it)) it.cat = cat;
+  followRetests(c);
+  const n = c.items.filter(x => x.cat !== before.get(x.id)).length;
+  if (!n) { renderSetupKeep(); toast(`Already in ${cat}`); return; }
+  syncCats(c); courseChanged(); if (cls() === c) renderSetupKeep();
+  toast(`${plural(n, 'item')} moved to ${cat}`, {action: {label: 'Undo', fn: () => {
+    for (const it of c.items) if (before.has(it.id)) it.cat = before.get(it.id);
+    syncCats(c); courseChanged(); if (cls() === c) renderSetupKeep(); toast('Category change undone');
+  }}});
+}
+/* Ask for a new category's name, then call done(name). Cancel re-renders so the menu goes back. */
+function newCatDialog(c, done) {
+  let ok = false;
+  openDialog({title: 'New category', body: `<label class="field"><span>Name</span><input type="text" id="nc-name" placeholder="e.g. Worksheets, Labs, Participation"></label><p class="dim" style="margin:0;font-size:12.5px">Set its weight in the Course grade card above.</p>`,
+    buttons: [{label: 'Cancel'}, {label: 'Create', primary: true, onClick: d => { const n = $('#nc-name', d).value.trim(); if (!n) { toast('Name the category', {warn: true}); return false; } ok = true; done(n); }}],
+    onOpen: d => $('#nc-name', d).focus(), onClose: () => { if (!ok && cls() === c) renderSetupKeep(); }});
+}
+function assignByNameDialog(c) {
+  const RT = c.items.filter(it => !retestOrig(c, it));
+  const words = q => q.split(',').map(w => fold(w).trim()).filter(Boolean);
+  const matches = q => { const ws = words(q); return ws.length ? RT.filter(it => ws.some(w => fold(it.name).includes(w))) : []; };
+  const paint = d => {
+    const m = matches($('#bn-q', d).value), cat = $('#bn-cat', d).value.trim();
+    $('#bn-prev', d).innerHTML = !words($('#bn-q', d).value).length ? '<span class="dim">Type part of a name to see which items match.</span>'
+      : m.length ? `<b>${plural(m.length, 'item')}</b> match${m.length === 1 ? 'es' : ''}: ${m.map(it => `${esc(it.name)} <span class="dim">(${esc(it.cat || 'no category')})</span>`).join(', ')}`
+      : '<span class="warn">No items match.</span>';
+    $('#bn-go', d).textContent = m.length ? `Move ${plural(m.length, 'item')}${cat ? ' to ' + cat : ''}` : 'Move items';
+  };
+  openDialog({title: 'Assign categories by name', wide: 620, body: `
+    <div class="two"><label class="field"><span>Name contains</span><input type="text" id="bn-q" placeholder="e.g. worksheet (commas = or)"></label>
+    <label class="field"><span>Category</span><input type="text" id="bn-cat" list="bnCats" placeholder="pick or type a new one"><datalist id="bnCats">${catNames(c).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label></div>
+    <div id="bn-prev" style="font-size:13px;max-height:180px;overflow:auto"></div>
+    <p class="dim" style="font-size:12.5px;margin:8px 0 0">Capitals and accents are ignored. Retests move with their original. Undo is offered afterwards.</p>`,
+    buttons: [{label: 'Cancel'}, {label: 'Move items', id: 'bn-go', primary: true, onClick: d => {
+      const m = matches($('#bn-q', d).value), cat = $('#bn-cat', d).value.trim();
+      if (!m.length) { toast('No items match', {warn: true}); return false; }
+      if (!cat) { toast('Choose or type a category', {warn: true}); $('#bn-cat', d).focus(); return false; }
+      setItemsCat(c, m.map(it => it.id), cat);
+    }}],
+    onOpen: d => { $('#bn-q', d).addEventListener('input', () => paint(d)); $('#bn-cat', d).addEventListener('input', () => paint(d)); paint(d); $('#bn-q', d).focus(); }});
+}
+$('#v-setup').addEventListener('change', e => {
+  const t = e.target, c = cls(); if (!c || !(t.matches('[data-icat]') || t.matches('[data-bulkcat]'))) return;
+  const ids = t.matches('[data-icat]') ? [t.closest('tr').dataset.id] : [...S.itemSel];
+  if (!t.value) return;
+  if (t.value === '__newcat__') newCatDialog(c, n => setItemsCat(c, ids, n));
+  else setItemsCat(c, ids, t.value);
+});
+/* Checkboxes: Shift+click checks or unchecks the range since the last one clicked. */
+$('#v-setup').addEventListener('click', e => {
+  const t = e.target, c = cls(); if (!c) return;
+  if (t.matches('[data-iselall]')) { S.itemSel = t.checked ? new Set(c.items.map(x => x.id)) : new Set(); S.itemSelLast = null; renderSetupKeep(); return; }
+  if (!t.matches('[data-isel]')) return;
+  const id = t.closest('tr').dataset.id, ids = c.items.map(x => x.id), on = t.checked;
+  const a = S.itemSelLast && e.shiftKey ? ids.indexOf(S.itemSelLast) : -1, b = ids.indexOf(id);
+  for (const x of a >= 0 ? ids.slice(Math.min(a, b), Math.max(a, b) + 1) : [id]) on ? S.itemSel.add(x) : S.itemSel.delete(x);
+  S.itemSelLast = id; renderSetupKeep();
+});
+
 function itemDialog(id) {
   const c = cls(); const it = id ? itemById(c, id) : null;
   const hasGrades = it && c.students.some(s => getG(c, s.id, it.id) !== '');
@@ -1759,7 +1834,7 @@ function itemDialog(id) {
           for (const n of names) c.items.push({id: uid(), name: n, cat: catIn || autoCat(n), type, max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
-        syncCats(c); courseChanged(); renderView();
+        followRetests(c); syncCats(c); courseChanged(); renderView();
       }}],
     onOpen: d => {
       const sync = () => { const num = $('input[name=f-type]:checked', d).value === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none'; };
