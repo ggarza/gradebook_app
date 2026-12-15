@@ -2470,6 +2470,13 @@ $('#v-emails').addEventListener('click', async e => {
   const del = tg.closest('[data-elogdel]'); if (del) { c.emails = c.emails.filter(x => x.id !== del.dataset.elogdel); save(); renderEmRight(); toast('Removed from the email log'); return; }
 });
 let elogOpen = false;
+/* Separate emails are previewed one at a time (‹ › steps through), or all at once with Show all. */
+let emPrevIx = 0, emShowAll = false;
+$('#v-emails').addEventListener('click', e => {
+  const b = e.target.closest('[data-prev]'); if (!b) return;
+  if (b.dataset.prev === 'all') emShowAll = !emShowAll; else emPrevIx += +b.dataset.prev;
+  renderEmRight();
+});
 function updateBccHref() {
   const R = $('#emRight')?._ctx; const a = $('#gMail'); if (!R || !a) return;
   const href = `mailto:${DB.me.bccTo ? mailAddr(DB.me.bccTo) : ''}?bcc=${R.bcc.map(mailAddr).join(',')}&subject=${encodeURIComponent(R.gSubj)}&body=${encodeURIComponent(R.gBody)}`;
@@ -2515,7 +2522,14 @@ function renderEmRight() {
   if (already.length) h += `<div class="note warn">✉ Already emailed about ${esc(it.name)}: ${already.slice(0, 6).map(s => esc(plainName(s))).join(', ')}${already.length > 6 ? ` and ${already.length - 6} more` : ''}. See the email log below.</div>`;
   const ctx = {CG, selIds, visIds: vis.map(s => s.id), bcc: [], bccIds: [], gSubj: '', gBody: ''};
   if (!w.subject && !w.body) h += '<p class="muted">Write a subject and message to draft emails.</p>';
-  else if (!sel.length) h += '<p class="muted">Select students above to draft an email.</p>';
+  else if (!sel.length) {
+    // a sample so the message can be checked before choosing anyone (no send buttons)
+    const sm = stuById(c, vis[0]?.id) || c.students.find(x => !x.dropped);
+    const grp = E.mode === 'bcc' && !PERSONAL_KEYS.some(k => new RegExp('\\{' + k + '\\}', 'i').test(w.subject + w.body));
+    h += '<p class="muted">Select students above to draft an email.</p>';
+    if (sm || grp) h += `<div class="draft"><div class="row" style="justify-content:space-between"><b>Preview</b><span class="muted" style="font-size:12.5px">${grp ? 'group email (BCC)' : `sample: ${esc(plainName(sm))}`}</span></div>
+      <div style="font-size:12.5px"><b>Subject:</b> ${esc(grp ? fillBcc(w.subject, c, E) : fillOne(w.subject, c, sm, E, CG))}</div><div class="body">${esc(grp ? fillBcc(w.body, c, E) : fillOne(w.body, c, sm, E, CG))}</div></div>`;
+  }
   else if (E.mode === 'bcc' && PERSONAL_KEYS.some(k => new RegExp('\\{' + k + '\\}', 'i').test(w.subject + w.body))) {
     const personal = PERSONAL_KEYS.filter(k => new RegExp('\\{' + k + '\\}', 'i').test(w.subject + w.body));
     h += `<div class="note warn">This message uses each student's own details (${personal.map(k => '{' + k + '}').join(', ')}), which can't go in one group email. <button class="btn small primary" data-emode="each">Switch to separate emails</button></div>`;
@@ -2529,7 +2543,10 @@ function renderEmRight() {
       <div id="longNote"></div>
       <div class="row"><a class="btn primary" id="gMail" ${ctx.bcc.length ? '' : 'aria-disabled="true"'}>Open in mail app</a><button class="btn" id="gEml" ${ctx.bcc.length ? '' : 'disabled'}>Download .eml</button><button class="btn" id="gCopyAddr" ${ctx.bcc.length ? '' : 'disabled'}>Copy BCC list</button><button class="btn" id="gCopyMsg">Copy message</button></div></div>`;
   } else {
-    for (const s of sel) {
+    emPrevIx = Math.max(0, Math.min(sel.length - 1, emPrevIx));
+    const shown = emShowAll || sel.length === 1 ? sel : [sel[emPrevIx]];
+    if (sel.length > 1) h += `<div class="row" style="margin-bottom:8px">${emShowAll ? `<span class="muted">All ${sel.length} emails</span>` : `<button class="btn small" data-prev="-1" ${emPrevIx ? '' : 'disabled'} title="Previous email">‹ Previous</button><span><b>${emPrevIx + 1}</b> of ${sel.length}</span><button class="btn small" data-prev="1" ${emPrevIx < sel.length - 1 ? '' : 'disabled'} title="Next email">Next ›</button>`}<div class="grow"></div><button class="btn small ghost" data-prev="all">${emShowAll ? 'One at a time' : 'Show all'}</button></div>`;
+    for (const s of shown) {
       const subj = fillOne(w.subject, c, s, E, CG), body = fillOne(w.body, c, s, E, CG);
       const mailto = s.email ? `mailto:${mailAddr(s.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}` : '';
       const m = it && itemCtx && mailedAbout(c, s.id, it.id);
