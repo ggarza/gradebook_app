@@ -636,7 +636,7 @@ function catResult(c, sid, giv, k) {
   let pct;
   if (k.mode === 'points') { let e = 0, m = 0; for (const r of kept) { e += r.f * +r.it.max; m += +r.it.max; } pct = m ? e / m * 100 : null; }
   else pct = kept.reduce((a, r) => a + r.f, 0) / kept.length * 100;
-  return {k, pct, rows, dropped};
+  return {k, pct: round1(pct), exact: pct, rows, dropped};
 }
 const weighted = c => c.grading.cats.filter(k => +k.weight > 0);
 function gradeFor(c, sid, giv) {
@@ -645,15 +645,18 @@ function gradeFor(c, sid, giv) {
     let e = 0, m = 0;
     const RT = retestMap(c);
     for (const it of c.items) { if (it.type !== 'num' || !giv.has(it.id)) continue; const x = effScore(c, sid, it, RT); if (x.v === 'EX') continue; e += x.f * (+it.max || 0); m += +it.max || 0; }
-    return {pct: m ? e / m * 100 : null, cats: [], unweighted: true};
+    return {pct: round1(m ? e / m * 100 : null), cats: [], unweighted: true};
   }
   const cats = []; let ws = 0, acc = 0;
-  for (const k of wk) { const r = catResult(c, sid, giv, k); cats.push(r); if (r.pct != null) { ws += +k.weight; acc += +k.weight * r.pct; } }
-  return {pct: ws ? acc / ws : null, cats, ws};
+  for (const k of wk) { const r = catResult(c, sid, giv, k); cats.push(r); if (r.exact != null) { ws += +k.weight; acc += +k.weight * r.exact; } }
+  return {pct: round1(ws ? acc / ws : null), cats, ws};
 }
 const LETTERS = ['A', 'B', 'C', 'D'];
+/* Grades count as shown: rounded to 0.1, so 69.96 is 70.0 (a C when C is 70) everywhere: letter, color and at-risk status.
+   Category averages and the course grade are rounded once, at the end (the course grade uses exact category averages). */
+const round1 = x => x == null || !isFinite(x) ? null : Math.round(x * 10) / 10;
 function letterFor(c, pct) {
-  if (pct == null) return '—';
+  if (pct == null) return '—'; pct = round1(pct);
   for (const l of LETTERS) if (pct >= +c.grading.cut[l] - 1e-9) return l;
   return 'F';
 }
@@ -982,9 +985,14 @@ function cellHTML(c, s, it) {
 }
 /* Color class for a percentage, from the class's letter cutoffs, passing grade and Watch margin. */
 function gradeCls(c, pct) {
-  if (pct == null) return '';
+  if (pct == null) return ''; pct = round1(pct);
   const pass = passPct(c), m = +c.grading.risk.margin || 0, l = letterFor(c, pct);
   return pct < pass ? 'g-fail' : pct < pass + m ? 'g-near' : l === 'A' ? 'g-a' : l === 'B' ? 'g-b' : '';
+}
+/* Why a percentage has its color, for tooltips: ", below passing (70%)" etc. */
+function colorWhy(c, pct) {
+  const k = gradeCls(c, pct), pass = passPct(c);
+  return k === 'g-fail' ? `, below passing (${pass}%)` : k === 'g-near' ? `, within ${+c.grading.risk.margin || 0} points of passing (${pass}%)` : '';
 }
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
@@ -1062,7 +1070,7 @@ function xcCell(c, s, x, r) {
   if (x.key === 'missing') { const n = r.missing.length; return {txt: n ? String(n) : '', cls: n ? 'warn' : '', tip: n ? 'Missing: ' + r.missing.map(it => it.name).join(', ') : 'Nothing missing'}; }
   const cr = catResult(c, s.id, S.CG.giv, x.k);
   const tip = cr.rows.length ? cr.rows.map(rw => `${rw.it.name}: ${rw.v === '' ? 'missing (0)' : rw.v + '/' + rw.from.max}${rw.from !== rw.it ? ` (${rw.from.name})` : ''}${cr.dropped.has(rw.it.id) ? ' (dropped)' : ''}`).join('\n') : 'No graded items yet';
-  return {txt: fmtPct(cr.pct), cls: gradeCls(c, cr.pct), tip: `${x.k.name} ${fmtPct(cr.pct)}\n${tip}`};
+  return {txt: fmtPct(cr.pct), cls: gradeCls(c, cr.pct), tip: `${x.k.name} ${fmtPct(cr.pct)}${cr.pct != null ? ` (${letterFor(c, cr.pct)}${colorWhy(c, cr.pct)})` : ''}\n${tip}`};
 }
 function renderColsMenu() {
   const c = cls(), m = $('#colsMenu'); if (!c || !m) return; const u = cui();
