@@ -2490,8 +2490,8 @@ function renderEmLeft() {
     <p class="dim" style="font-size:12.5px;margin:0 0 10px">Changes here are a working draft; the template stays as it was until you save. A line whose detail is blank (like an office you haven't set, or a score a student doesn't have) is left out.</p>
     <div class="row" id="tplBtns"></div>
     <details style="margin-top:14px" ${DB.me.instructor && !(cls()?.special || '').trim() ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}, {special}</span></summary>
-      <div class="three" style="margin-top:8px"><label class="field"><span>Your name</span><input type="text" id="meName" value="${esc(DB.me.instructor)}" placeholder="Dr. Last name"></label>
-      <label class="field"><span>Office hours</span><input type="text" id="meHours" value="${esc(DB.me.officehours)}" placeholder="Tue/Thu 2–3:30 pm"></label>
+      <label class="field" style="margin-top:8px"><span>Your name</span><input type="text" id="meName" value="${esc(DB.me.instructor)}" placeholder="Dr. Last name"></label>
+      <div class="two"><label class="field"><span>Office hours</span><input type="text" id="meHours" value="${esc(DB.me.officehours)}" placeholder="Tue/Thu 2–3:30 pm"></label>
       <label class="field"><span>Office</span><input type="text" id="meOffice" value="${esc(DB.me.office)}" placeholder="Building and room"></label></div>
       <label class="field"><span>Special text for ${esc(cls()?.name || 'this class')} <code>{special}</code></span><textarea id="meSpecial" rows="2" style="min-height:0" placeholder="e.g. Reminder: Exam 2 is on Thursday, November 12, during our regular class time.">${esc(cls()?.special || '')}</textarea></label>
       <p class="dim" style="font-size:12.5px;margin:0">Your details fill these tags in every template. Leave one blank and the line that uses it is left out. Special text is kept separately for each class.</p></details>`;
