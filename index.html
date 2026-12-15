@@ -1326,7 +1326,7 @@ function renderCourse() {
   const lowest = r => { const cs = r.cats.filter(x => x.pct != null); if (!cs.length) return ''; const m = cs.reduce((a, b) => b.pct < a.pct ? b : a); return `${esc(m.k.name)} ${fmtPct(m.pct)}`; };
   v.innerHTML = `<div class="cards stack" style="max-width:1500px">
    <div class="card">
-    <div class="row"><h2>Course grades</h2><span class="muted">${esc(c.name)}</span><div class="grow"></div><button class="btn" data-go="setup" title="Weights, letter cutoffs and at-risk rules">Course grade setup…</button></div>
+    <div class="row"><h2>Course grades</h2><span class="muted">${esc(c.name)}</span></div>
     ${wk.length ? `<p class="sub">Weighted: ${wk.map(k => `${esc(k.name)} ${+k.weight}%${+k.drop ? ` (drop ${k.drop})` : ''}`).join(' · ')}${G.cats.some(k => !(+k.weight) && c.items.some(it => it.cat === k.name && it.type === 'num')) ? ' · <span class="warn">some categories have no weight and don\'t count</span>' : ''}. Passing: ${esc(G.pass)} (${pass}%). Blank items count as 0 once a classmate has a score on them; EX doesn't count.</p>`
       : `<div class="note warn">Category weights aren't set, so the course grade is total points over every graded item. <button class="btn small" data-go="setup">Set weights</button></div>`}
     <div class="stats">
@@ -1629,7 +1629,7 @@ function courseCardHTML(c) {
      <td class="r">${nItems(k)}</td>
      <td class="r"><button class="btn small ghost" data-act="kdel" ${nItems(k) ? 'disabled title="Items still use this category"' : 'title="Remove"'}>✕</button></td></tr>`).join('');
   const examOpts = G.cats.map(k => `<option ${G.risk.examCat === k.name ? 'selected' : ''}>${esc(k.name)}</option>`).join('');
-  return `<div class="card hero" id="courseCard"><div class="row"><h2>Course grade</h2><div class="grow"></div><button class="btn small" data-go="course">View course grades</button></div>
+  return `<div class="card hero" id="courseCard"><div class="row"><h2>Course grade</h2></div>
     <p class="sub">Each category's average is weighted by its percentage. Blank items count as 0 once any classmate has a score on them; items typed as <b>EX</b> (excused) never count. Categories with weight 0 aren't part of the course grade.</p>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Category</th><th class="r">Weight</th><th class="r">Drop lowest</th><th>Combine items by</th><th class="r">Items</th><th></th></tr></thead><tbody>${catRows}</tbody>
       <tfoot><tr><td><button class="btn small" data-act="kadd">＋ Add category</button></td><td class="r"><b class="${Math.abs(tot - 100) < 1e-6 ? 'ok' : tot ? 'warn' : 'muted'}">${r1(tot).replace(/\.0$/, '')}%</b></td><td colspan="4" class="muted" style="font-size:12.5px">${Math.abs(tot - 100) < 1e-6 ? 'Weights add up to 100%.' : tot ? 'Weights don\'t add up to 100%. Grades still work (each category counts in proportion), but check the numbers.' : 'No weights yet: the course grade is total points over every graded item.'}</td></tr></tfoot></table></div>
