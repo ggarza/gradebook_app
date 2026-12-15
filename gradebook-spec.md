@@ -144,7 +144,7 @@ What to act on, in three cards. Dropped students are left out.
 - **Separate emails:** one draft per student with Open in mail app, Download .eml, Copy. With several selected, drafts are shown one at a time with **‹ Previous** / **N of M** / **Next ›** and a **Show all** / **One at a time** switch.
 - **Preview before choosing anyone:** with a message written and nobody selected, a sample draft (the first student listed, or the group email in BCC mode) is shown without send buttons.
 - **Email log:** opening, downloading or copying records time, item (when the message is about one), template, subject, recipients, mode and how. Repeats within 10 minutes merge. A warning lists students already emailed about the item. Entries can be removed.
-- **12 starter templates:** Missing work · Several missing items · Missed exam or quiz · Low score check-in · Course grade check-in · Progress update · Nice work · Grades posted · Grade updated · Preparing for an exam · Support is available · Office hours invitation. New starters in later versions are added once; deleted ones aren't re-added.
+- **17 starter templates:** Missing work · Several missing items · Missed exam or quiz · Low score check-in · Course grade check-in · Progress update · Nice work · Grades posted · Grade updated · Preparing for an exam · Support is available · Office hours invitation · Retest available · Improvement noticed · Before the final exam · Last call on missing work · Welcome to the course (the last five added in template version 2). New starters in later versions are added once; deleted ones aren't re-added.
 
 ## Export & import
 
