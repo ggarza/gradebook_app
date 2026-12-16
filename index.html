@@ -1298,6 +1298,8 @@ function click1(srt, k, def = 1) {
   if (k === 'name') return nextSort('name', sortCol(srt.key) === 'name' ? srt : null) || {key: 'name', dir: 1};
   return srt.key === k ? {key: k, dir: -srt.dir} : {key: k, dir: def};
 }
+/* The Enter grades name order (any name key in its sort), used by Send emails' recipient list. */
+const gridNameSort = () => S.sort.find(k => sortCol(k.key) === 'name') || null;
 function headerClick(key, shift) {
   const col = sortCol(key), s = S.sort;
   if (shift && s.length) {
@@ -2629,7 +2631,7 @@ $('#v-emails').addEventListener('click', async e => {
     else on ? S.emSel.add(k) : S.emSel.delete(k);
     S.emLast = k; renderEmRight(); return;
   }
-  const sumB = tg.closest('[data-esum]'); if (sumB) { e.preventDefault(); openSummary(sumB.dataset.esum); return; }
+  const sumB = tg.closest('[data-esum]'); if (sumB) { e.preventDefault(); openSummary(sumB.dataset.esum, $$('#emRight [data-esum]').map(a => a.dataset.esum)); return; }
   const R = $('#emRight')?._ctx; if (!R) return;
   const mk = tg.closest('[data-mailk]'); if (mk) { const s = stuById(c, mk.dataset.mailk); logEmail(c, [s.id], 'mail app', fillOne(DB.work.subject, c, s, E, R.CG), 'each', E); return; }
   const em = tg.closest('[data-eml]'); if (em) { const s = stuById(c, em.dataset.eml); const subj = fillOne(DB.work.subject, c, s, E, R.CG); download(safeName(`draft ${plainName(s)}.eml`), emlText(s.email, [], subj, fillOne(DB.work.body, c, s, E, R.CG)), 'message/rfc822'); logEmail(c, [s.id], '.eml', subj, 'each', E); return; }
@@ -2664,8 +2666,9 @@ function renderEmRight() {
   const selSet = new Set(selIds);
   const listed = E.filter === 'all' ? G.all : G[E.filter];
   const ws = fold(S.emQ).split(/\s+/).filter(Boolean);
-  const vis = listed.filter(s => !ws.length || ws.every(x => fold([s.first, s.last, s.email, s.username].join(' ')).includes(x)));
-  const sel = c.students.filter(s => selSet.has(s.id)), withE = sel.filter(s => s.email), noE = sel.filter(s => !s.email);
+  const ns = gridNameSort(), byN = nameCmp(ns);
+  const vis = listed.filter(s => !ws.length || ws.every(x => fold([s.first, s.last, s.email, s.username].join(' ')).includes(x))).sort(byN);
+  const sel = c.students.filter(s => selSet.has(s.id)).sort(byN), withE = sel.filter(s => s.email), noE = sel.filter(s => !s.email);
   const hiddenSel = sel.filter(s => !vis.includes(s)).length;
   const itemCtx = usesItem(E);
   const tag = s => {
@@ -2693,7 +2696,7 @@ function renderEmRight() {
     <div class="row"><input type="search" id="rSearch" placeholder="Search name or email" value="${esc(S.emQ)}" style="flex:1"><button class="btn small" data-sel="visible" ${vis.some(s => !selSet.has(s.id)) ? '' : 'disabled'}>Select all shown</button><button class="btn small" data-sel="none" ${sel.length ? '' : 'disabled'}>Clear</button></div>
     <div class="rcount"><span><b>${sel.length}</b> selected${hiddenSel ? ` · <span class="warn">${hiddenSel} not shown</span>` : ''}${noE.length ? ` · <span class="bad">${noE.length} without email</span>` : ''}</span><span class="muted">Showing ${vis.length} · Shift-click selects a range</span></div>
     <div class="rlist">${vis.length ? vis.map(s => `<label class="rrow ${selSet.has(s.id) ? 'on' : ''}" data-pick="${s.id}"><input type="checkbox" ${selSet.has(s.id) ? 'checked' : ''}>
-      <span class="who"><a href="#" data-esum="${s.id}" style="color:inherit;text-decoration:none">${fullName(s)}</a><span class="em ${s.email ? '' : 'none'}">${s.email ? esc(s.email) : 'no email on file'}</span>${noteFor(s) ? `<span class="rnote">📝 ${esc(noteFor(s).text)}</span>` : ''}</span>${tag(s)}</label>`).join('') : `<p class="muted" style="padding:8px 10px;margin:0">${S.emQ ? 'No students match your search.' : 'No students in this group.'}</p>`}</div>
+      <span class="who"><a href="#" data-esum="${s.id}" style="color:inherit;text-decoration:none">${showName(s, ns)}</a><span class="em ${s.email ? '' : 'none'}">${s.email ? esc(s.email) : 'no email on file'}</span>${noteFor(s) ? `<span class="rnote">📝 ${esc(noteFor(s).text)}</span>` : ''}</span>${tag(s)}</label>`).join('') : `<p class="muted" style="padding:8px 10px;margin:0">${S.emQ ? 'No students match your search.' : 'No students in this group.'}</p>`}</div>
     <div class="seg" style="margin:14px 0 10px"><button class="${E.mode === 'bcc' ? 'on' : ''}" data-emode="bcc">One email (BCC)</button><button class="${E.mode === 'each' ? 'on' : ''}" data-emode="each">Separate emails</button></div>`;
   const already = it && itemCtx ? sel.filter(s => mailedAbout(c, s.id, it.id)) : [];
   if (already.length) h += `<div class="note warn">✉ Already emailed about ${esc(it.name)}: ${already.slice(0, 6).map(s => esc(plainName(s))).join(', ')}${already.length > 6 ? ` and ${already.length - 6} more` : ''}. See the email log below.</div>`;
