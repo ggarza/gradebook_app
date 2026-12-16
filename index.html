@@ -579,6 +579,10 @@ const stuById = (c, id) => c.students.find(s => s.id === id);
 const sortName = s => (s.last || s.first) ? [s.last, s.first] : [dispUser(s) || s.email || '', ''];
 const cmpName = (a, b) => { const x = sortName(a), y = sortName(b); return natCmp(x[0], y[0]) || natCmp(x[1], y[1]); };
 function sortStudents(c) { c.students.sort(cmpName); }
+const cmpFirst = (a, b) => { const x = a.first || sortName(a)[0], y = b.first || sortName(b)[0]; return natCmp(x, y) || cmpName(a, b); };
+/* A name sort {key: 'name' (last) or 'first', dir}: the order, and how names show ("First Last" while sorting by first name). */
+const nameCmp = k => (a, b) => (k && k.key === 'first' ? cmpFirst(a, b) : cmpName(a, b)) * (k?.dir || 1);
+const showName = (s, k) => k && k.key === 'first' ? esc(plainName(s)) : fullName(s);
 const plainName = s => (s.first || s.last) ? [s.first, s.last].filter(Boolean).join(' ') : (dispUser(s) || s.email || '(no name)');
 const fullName = s => (s.last || s.first) ? esc(s.last) + (s.last && s.first ? ', ' : '') + esc(s.first) : esc(dispUser(s) || s.email || '(no name)');
 const isScore = v => v !== '' && v !== 'EX';
@@ -957,7 +961,7 @@ function computeVis() {
 const numVal = v => v === '' ? -2 : v === 'EX' ? -1 : +v;
 function cmpBy(c, key, a, b, items) {
   if (key === 'name') return cmpName(a, b);
-  if (key === 'first') { const x = a.first || sortName(a)[0], y = b.first || sortName(b)[0]; return natCmp(x, y) || cmpName(a, b); }
+  if (key === 'first') return cmpFirst(a, b);
   if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
   if (key === 'missing') return S.CG.res.get(a.id).missing.length - S.CG.res.get(b.id).missing.length;
   if (key.startsWith('cat:')) { const k = c.grading.cats.find(x => 'cat:' + x.id === key); const x = catResult(c, a.id, S.CG.giv, k).pct, y = catResult(c, b.id, S.CG.giv, k).pct; return (x ?? -1) - (y ?? -1); }
@@ -1002,7 +1006,7 @@ function colorWhy(c, pct) {
 function crsHTML(r) { return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`; }
 function rowHTML(c, s, items) {
   const r = S.CG.res.get(s.id);
-  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}${isDone(c, s.id) ? ' done' : ''}${S.firstDone === s.id ? ' firstdone' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${S.sort[0]?.key === 'first' ? esc(plainName(s)) : fullName(s)}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="crs${S.xc?.length ? ' pinmid' : ''} ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${(S.xc || []).map((x, i) => { const v = xcCell(c, s, x, r); return `<td class="xc${i === S.xc.length - 1 ? ' pinend' : ''} ${v.cls}" data-x="${x.key}" style="left:${W.stu + W.crs + i * W_X}px" title="${esc(v.tip)}">${esc(v.txt)}</td>`; }).join('')}${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
+  return `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}${isDone(c, s.id) ? ' done' : ''}${S.firstDone === s.id ? ' firstdone' : ''}"><th class="stu" scope="row" title="Open ${esc(plainName(s))}'s summary"><span class="nm">${showName(s, S.sort[0])}</span><span class="un">${(s.last || s.first) ? esc(dispUser(s) || s.email || '') : esc(s.orgId || '')}${s.dropped ? ' · dropped' : ''}</span></th><td class="crs${S.xc?.length ? ' pinmid' : ''} ${gradeCls(c, r.pct)}" title="${esc(STATUS[r.status])}${r.reasons.length ? ': ' + esc(r.reasons.join('; ')) : ''}">${crsHTML(r)}</td>${(S.xc || []).map((x, i) => { const v = xcCell(c, s, x, r); return `<td class="xc${i === S.xc.length - 1 ? ' pinend' : ''} ${v.cls}" data-x="${x.key}" style="left:${W.stu + W.crs + i * W_X}px" title="${esc(v.tip)}">${esc(v.txt)}</td>`; }).join('')}${items.map(it => cellHTML(c, s, it)).join('')}</tr>`;
 }
 function renderGrades() {
   const c = cls();
@@ -1287,6 +1291,13 @@ function nextSort(col, cur) {
   if (col === 'name') { const i = cur ? NAME_CYCLE.findIndex(([k, d]) => k === cur.key && d === cur.dir) : -1; const n = NAME_CYCLE[i + 1]; return n ? {key: n[0], dir: n[1]} : null; }
   return !cur ? {key: col, dir: 1} : cur.dir > 0 ? {key: col, dir: -1} : null;
 }
+/* One-sort lists (Course grades, Statistics): the arrow for a header, and the sort after clicking it. The Student header cycles the
+   four name orders and wraps; other headers flip direction. */
+const arrow1 = (srt, k) => sortCol(srt.key) !== k ? '' : `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}${k === 'name' ? `<span class="arrow-l">${srt.key === 'first' ? 'first' : 'last'}</span>` : ''}</span>`;
+function click1(srt, k, def = 1) {
+  if (k === 'name') return nextSort('name', sortCol(srt.key) === 'name' ? srt : null) || {key: 'name', dir: 1};
+  return srt.key === k ? {key: k, dir: -srt.dir} : {key: k, dir: def};
+}
 function headerClick(key, shift) {
   const col = sortCol(key), s = S.sort;
   if (shift && s.length) {
@@ -1446,12 +1457,13 @@ function renderCourse() {
   const srt = u.cg.sort; const ord = {risk: 0, watch: 1, ok: 2, none: 3};
   const key = (s) => {
     const r = res(s);
-    if (srt.key === 'name') return null; if (srt.key === 'course') return r.pct ?? -1; if (srt.key === 'status') return ord[r.status];
+    if (srt.key === 'course') return r.pct ?? -1; if (srt.key === 'status') return ord[r.status];
     if (srt.key === 'missing') return r.missing.length; if (srt.key === 'exam') return r.examPct ?? -1;
     const cr = r.cats.find(x => x.k.id === srt.key); return cr ? (cr.pct ?? -1) : -1;
   };
-  list.sort((a, b) => srt.key === 'name' ? cmpName(a, b) * srt.dir : ((key(a) - key(b)) * srt.dir || cmpName(a, b)));
-  const ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
+  const byName = sortCol(srt.key) === 'name';
+  list.sort((a, b) => byName ? nameCmp(srt)(a, b) : ((key(a) - key(b)) * srt.dir || cmpName(a, b)));
+  const ar = k => arrow1(srt, k);
   const examCol = G.risk.exam && G.risk.examCat && !wk.some(k => k.name === G.risk.examCat);
   const lowest = r => { const cs = r.cats.filter(x => x.pct != null); if (!cs.length) return ''; const m = cs.reduce((a, b) => b.pct < a.pct ? b : a); return `${esc(m.k.name)} ${fmtPct(m.pct)}`; };
   const med = median(pcts), look = assignRows(c, CG).filter(r => r.flags.length && !r.rt).sort((a, b) => (a.mean ?? 1e9) - (b.mean ?? 1e9)).slice(0, 5);
@@ -1488,7 +1500,7 @@ function renderCourse() {
       ${wk.map(k => `<th class="sortable r" data-cgs="${k.id}" title="${esc(k.name)}: ${+k.weight}% of the grade">${esc(k.name)} <span class="dim">${+k.weight}%</span>${ar(k.id)}</th>`).join('')}
       ${examCol ? `<th class="sortable r" data-cgs="exam">${esc(G.risk.examCat)}${ar('exam')}</th>` : ''}
       ${wk.length ? '<th>Lowest</th>' : ''}<th>Why</th></tr></thead><tbody>
-      ${list.map(s => { const r = res(s); return `<tr class="click" data-sum="${s.id}"><td><b>${fullName(s)}</b></td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td><td><b>${esc(r.letter)}</b></td><td><span class="pill ${r.status}">${STATUS[r.status]}</span></td>
+      ${list.map(s => { const r = res(s); return `<tr class="click" data-sum="${s.id}"><td><b>${showName(s, byName && srt)}</b></td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td><td><b>${esc(r.letter)}</b></td><td><span class="pill ${r.status}">${STATUS[r.status]}</span></td>
         <td class="r ${r.missing.length ? 'warn' : ''}" title="${r.missing.length ? 'Missing: ' + esc(r.missing.map(it => it.name).join(', ')) : 'Nothing missing'}">${r.missing.length || ''}</td>
         ${wk.map(k => { const cr = r.cats.find(x => x.k.id === k.id); return `<td class="r ${gradeCls(c, cr?.pct ?? null)}">${fmtPct(cr?.pct)}</td>`; }).join('')}
         ${examCol ? `<td class="r ${gradeCls(c, r.examPct ?? null)}">${fmtPct(r.examPct)}</td>` : ''}${wk.length ? `<td class="muted">${lowest(r)}</td>` : ''}
@@ -1558,7 +1570,7 @@ $('#v-course').addEventListener('click', e => {
   const ih = e.target.closest('[data-cgi]'); if (ih) { const k = ih.dataset.cgi; if (u.cg.isort?.key === k) u.cg.isort.dir *= -1; else u.cg.isort = {key: k, dir: k === 'name' || k === 'mean' ? 1 : -1}; save(); return renderCourse(); }
   const gc = e.target.closest('tr[data-gocol]'); if (gc) return goToColumn(gc.dataset.gocol);
   const f = e.target.closest('[data-cgf]'); if (f) { u.cg.filter = f.dataset.cgf; save(); return renderCourse(); }
-  const sh = e.target.closest('[data-cgs]'); if (sh) { const k = sh.dataset.cgs; if (u.cg.sort.key === k) u.cg.sort.dir *= -1; else u.cg.sort = {key: k, dir: k === 'name' || k === 'status' ? 1 : 1}; save(); return renderCourse(); }
+  const sh = e.target.closest('[data-cgs]'); if (sh) { u.cg.sort = click1(u.cg.sort, sh.dataset.cgs); save(); return renderCourse(); }
   const a = e.target.closest('[data-cga]');
   if (a) {
     const ids = $('#v-course')._list || [];
@@ -1661,14 +1673,14 @@ function renderStats() {
   }
   // ---- students
   u.stats.sort ||= {key: 'score', dir: 1};
-  const srt = u.stats.sort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
+  const srt = u.stats.sort, ar = k => arrow1(srt, k), byName = sortCol(srt.key) === 'name';
   const rank = r => r.kind === 'score' ? (r.pct ?? 0) : r.kind === 'missing' ? -2 : r.kind === 'blank' ? -1 : 1e9;
   const key = r => srt.key === 'course' ? (r.r.pct ?? -1) : rank(r);
   const noScore = rows.filter(r => r.kind === 'missing' || r.kind === 'blank'), hide = u.stats.hideBlank && noScore.length;
-  const list = rows.filter(r => !hide || !noScore.includes(r)).sort((a, b) => srt.key === 'name' ? cmpName(a.s, b.s) * srt.dir : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
+  const list = rows.filter(r => !hide || !noScore.includes(r)).sort((a, b) => byName ? nameCmp(srt)(a.s, b.s) : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
   const cell = r => r.kind === 'score' ? `<td class="r">${esc(r.raw)}</td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td>` : r.kind === 'ex' ? '<td class="r"><i>EX</i></td><td class="r dim">excused</td>' : r.kind === 'missing' ? '<td class="r warn">—</td><td class="r warn">missing</td>' : `<td class="r dim">—</td><td class="r dim">${orig ? '' : 'not yet'}</td>`;
   const table = `<div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th class="sortable" data-sts="name">Student${ar('name')}</th><th class="sortable r" data-sts="score" colspan="2">Score${ar('score')}</th><th class="sortable r" data-sts="course">Course${ar('course')}</th><th></th></tr></thead><tbody>
-    ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${fullName(r.s)}</b></td>${cell(r)}<td class="r ${gradeCls(c, r.r.pct)}">${fmtPct(r.r.pct)} ${r.r.pct != null ? esc(r.r.letter) : ''}</td><td class="muted" style="font-size:12.5px">${r.note}</td></tr>`).join('')}
+    ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${showName(r.s, byName && srt)}</b></td>${cell(r)}<td class="r ${gradeCls(c, r.r.pct)}">${fmtPct(r.r.pct)} ${r.r.pct != null ? esc(r.r.letter) : ''}</td><td class="muted" style="font-size:12.5px">${r.note}</td></tr>`).join('')}
     </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">Click a student for their summary. Dropped students aren't listed. ${HEAT_KEY(c)}</p>`;
   v.innerHTML = `<div class="cards stack" style="max-width:1200px"><div class="card hero">${head}${tiles}${spread}
       ${comp.length ? `<div class="note" style="margin-bottom:0">${comp.join('<br>')}</div>` : ''}</div>
@@ -1680,7 +1692,7 @@ function renderStats() {
 }
 $('#v-stats').addEventListener('click', e => {
   const c = cls(), u = cui(); if (!c || !u) return;
-  const h = e.target.closest('[data-sts]'); if (h) { const k = h.dataset.sts, s = u.stats.sort; if (s.key === k) s.dir *= -1; else u.stats.sort = {key: k, dir: 1}; save(); return renderStats(); }
+  const h = e.target.closest('[data-sts]'); if (h) { u.stats.sort = click1(u.stats.sort, h.dataset.sts); save(); return renderStats(); }
   const b = e.target.closest('[data-st]');
   if (b) {
     const a = b.dataset.st, it = itemById(c, u.stats.iid);
