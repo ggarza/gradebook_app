@@ -1960,6 +1960,11 @@ document.addEventListener('keydown', e => {
     if (impPickDlg) { e.preventDefault(); impPickDlg.close(); return; }
     if (!document.querySelector('dialog[open]')) { e.preventDefault(); importPicker(); return; }
   }
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
+    // over the ⌘I or ⌘B overlay too (the next step is downloading from Brightspace); not over other dialogs
+    const top = [...document.querySelectorAll('dialog[open]')];
+    if (top.every(x => x === impPickDlg || x === expDlg)) { e.preventDefault(); openBsExport(); return; }
+  }
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
     if (expDlg) { e.preventDefault(); expDlg.close(); return; }
     if (!document.querySelector('dialog[open]')) { e.preventDefault(); exportDialog(); return; }
@@ -4007,11 +4012,12 @@ function importPicker() {
   const c = cls();
   openDialog({title: 'Import grades', wide: 760,
     body: `<div class="drop" id="impDrop" style="padding:30px">Drop a CSV here, or <button class="btn primary" data-imp="choose">Choose CSV…</button><div class="dim" style="font-size:12.5px;margin-top:8px">${c ? `Rows are matched to students in <b>${esc(c.name)}</b> (or the class they belong to)` : 'Creates a new class from the file'}; their order doesn't matter.</div></div>
+      ${bsExpLinkHTML(c)}
       ${importOptsHTML()}`,
     buttons: [{label: 'Close', primary: true}],
     onOpen: d => {
       impPickDlg = d;
-      d.addEventListener('click', e => { if (e.target.closest('[data-imp=choose]')) $('#csvFile').click(); });
+      d.addEventListener('click', e => { if (e.target.closest('[data-imp=choose]')) $('#csvFile').click(); if (e.target.closest('[data-imp=setbsx]')) bsLinkDialog(cls(), !cls().bsExportUrl, 'export'); });
       d.addEventListener('change', e => { if (e.target.classList.contains('quickImp')) { DB.ui.quickImport = e.target.checked; save(); } });
       const dz = $('#impDrop', d);
       dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; });
@@ -4037,24 +4043,41 @@ function bsLinkHTML(c, primary) {
 ${esc(c.bsImportUrl)}">Open Brightspace import ↗</a>`
     : `<button class="btn" data-exs="setbs" title="Set this class's Brightspace import page">Open Brightspace import ↗</button>`;
 }
-function bsLinkDialog(c, openAfter) {
-  openDialog({title: `Brightspace import page for ${c.name}`, wide: 640,
-    body: `<p style="margin-top:0">Each Brightspace course has its own import page. To link it once:</p>
-      <ol style="margin:0 0 12px;padding-left:20px;color:#cfd5df"><li>In Brightspace, open this course and go to <b>Grades → Import</b>.</li><li>Copy the address from the browser's address bar.</li><li>Paste it here.</li></ol>
-      <label class="field"><span>Import page address</span><input type="text" id="bs-url" value="${esc(c.bsImportUrl || '')}" placeholder="https://…/d2l/lms/grades/admin/importexport/…?ou=123456" spellcheck="false"></label>
-      <p class="dim" style="margin:0;font-size:12.5px">Any page in the course works too (it will open that page instead). The link is saved with this class.</p>`,
-    buttons: [...(c.bsImportUrl ? [{label: 'Remove link', danger: true, left: true, onClick: () => { c.bsImportUrl = ''; save(); refreshExport(); toast('Link removed'); }}] : []),
+/* Link a class to its Brightspace Grades → Import page (kind 'import') or Grades → Export page (kind 'export', opened with ⌘E). */
+function bsLinkDialog(c, openAfter, kind = 'import') {
+  const f = kind === 'export' ? 'bsExportUrl' : 'bsImportUrl', K = kind === 'export' ? 'Export' : 'Import';
+  openDialog({title: `Brightspace ${kind} page for ${c.name}`, wide: 640,
+    body: `<p style="margin-top:0">Each Brightspace course has its own ${kind} page. To link it once:</p>
+      <ol style="margin:0 0 12px;padding-left:20px;color:#cfd5df"><li>In Brightspace, open this course and go to <b>Grades → ${K}</b>.</li><li>Copy the address from the browser's address bar.</li><li>Paste it here.</li></ol>
+      <label class="field"><span>${K} page address</span><input type="text" id="bs-url" value="${esc(c[f] || '')}" placeholder="https://…/d2l/lms/grades/admin/importexport/…?ou=123456" spellcheck="false"></label>
+      <p class="dim" style="margin:0;font-size:12.5px">Any page in the course works too (it will open that page instead). The link is saved with this class.${kind === 'export' ? ` ${CMD}E opens it from any tab.` : ''}</p>`,
+    buttons: [...(c[f] ? [{label: 'Remove link', danger: true, left: true, onClick: () => { c[f] = ''; save(); refreshExport(); paintBsExp(); toast('Link removed'); }}] : []),
       {label: 'Cancel'}, {label: openAfter ? 'Save and open' : 'Save', primary: true, onClick: d => {
         let u = $('#bs-url', d).value.trim();
         if (!u) { toast('Paste the address first', {warn: true}); return false; }
         if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
         try { new URL(u); } catch { toast('That doesn\'t look like a web address', {warn: true}); return false; }
-        c.bsImportUrl = u; save(); refreshExport();
+        c[f] = u; save(); refreshExport(); paintBsExp();
         if (openAfter) window.open(u, '_blank', 'noopener');
         if (!/d2l|brightspace/i.test(u)) toast('Saved. That address doesn\'t look like a Brightspace page; check it if the button opens the wrong place.', {warn: true});
       }}],
     onOpen: d => { const i = $('#bs-url', d); i.focus(); i.select(); }});
 }
+/* ⌘E: open this class's Brightspace export page (Grades → Export) in a new tab; the first time, ask for its address. */
+function openBsExport() {
+  const c = cls(); if (!c) return toast('Open a class first', {warn: true});
+  if (S.editing) commitEdit(0, 0, true);
+  if (!c.bsExportUrl) return bsLinkDialog(c, true, 'export');
+  window.open(c.bsExportUrl, '_blank', 'noopener'); toast(`Opened the Brightspace export page for ${c.name}`);
+}
+/* The export-page link in the ⌘I import window. */
+function bsExpLinkHTML(c) {
+  if (!c) return '';
+  return `<div class="row" id="bsExpRow" style="margin-top:10px;font-size:13px">${c.bsExportUrl
+    ? `<a class="btn small" href="${esc(c.bsExportUrl)}" target="_blank" rel="noopener" title="${esc(c.bsExportUrl)}">Open Brightspace export ↗</a> <button class="btn small ghost" data-imp="setbsx">Change link</button>`
+    : `<button class="btn small" data-imp="setbsx">Open Brightspace export ↗</button>`}<span class="dim">Download the grades there, then drop the file here. ${CMD}E opens it from any tab.</span></div>`;
+}
+function paintBsExp() { const r = impPickDlg && $('#bsExpRow', impPickDlg); if (r) r.outerHTML = bsExpLinkHTML(cls()); }
 /* Export list: search, category and status filters, and sortable columns. Remembered per class. */
 const EXP_STATUS = {all: 'All', changed: 'Changed', never: 'Not exported yet', current: 'Up to date', checked: 'Checked'};
 const expDefSort = inDialog => inDialog ? {key: 'edited', dir: -1} : {key: 'order', dir: 1};
@@ -4411,6 +4434,7 @@ function applyMerge(p, choice, opts) {
   c.emails.sort((a, b) => a.at - b.at);
   if (!weighted(c).length && weighted(inc).length) c.grading = clone(inc.grading);
   if (!c.bsImportUrl && inc.bsImportUrl) c.bsImportUrl = inc.bsImportUrl;
+  if (!c.bsExportUrl && inc.bsExportUrl) c.bsExportUrl = inc.bsExportUrl;
   if (!(c.special || '').trim() && (inc.special || '').trim()) c.special = inc.special;
   sortStudents(c); syncCats(c);
 }
@@ -4529,6 +4553,7 @@ function keysDialog() {
     ${r(`<kbd>${CMD}S</kbd>`, 'Download a backup')}
     ${r(`<kbd>${CMD}B</kbd>`, 'Export for Brightspace (opens over any tab; press again or Esc to close)')}
     ${r(`<kbd>${CMD}I</kbd>`, 'Import grades from a CSV (opens over any tab; you can also drop a file anywhere)')}
+    ${r(`<kbd>${CMD}E</kbd>`, 'Open this class\'s Brightspace export page (Grades → Export) in a new tab, to download grades to import. Asks for the address the first time.')}
     ${r('<kbd>Esc</kbd> in a pop-up', 'Close it (a search box with text is cleared first)')}
     ${r(`<kbd>${ALT}1</kbd>–<kbd>7</kbd>`, 'Switch tabs')}
     ${r(`<kbd>${ALT}C</kbd>`, 'Jump to the Class menu')}
