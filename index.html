@@ -432,6 +432,7 @@ const TPL_VERSION = 4;
 /* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
 const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
 const RETEST_OLD = {};
+const STARTER_RANK = ['st-1', 'st-2', 'st-18', 'st-19', 'st-21', 'st-20', 'st-13', 'st-4', 'st-5', 'st-3', 'st-16', 'st-6', 'st-15', 'st-9', 'st-7', 'st-14', 'st-11', 'st-12', 'st-10', 'st-8', 'st-17'];
 const RETEST_AT = {
   'st-4': ['talk about what might help on the next one.', 'If a retest is available, you can sign up here: {retest}'],
   'st-5': ['reviewing the feedback on returned work.', 'If a retest could help, you can sign up here: {retest}'],
@@ -459,7 +460,13 @@ const STARTERS = [
   {id: 'st-20', title: 'Missing Core worksheets', subject: '{class}: worksheets for Core learning targets', body: 'Hi {first},\n\nI\'m writing about the Core learning targets, which count toward the minimum needed to pass the course. I don\'t have the worksheets for these Core targets from you yet: {coreworksheets}\n\nA target isn\'t met until its worksheet is in, so these are the most important ones to complete first. If you\'ve already turned one in, please let me know so I can check. I\'m glad to help with any of them during office hours.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-21', title: 'Retest on Core learning targets', subject: '{class}: retesting on Core learning targets', body: 'Hi {first},\n\nI\'d like to encourage you to retest on these Core learning targets, where I don\'t have exam credit from you yet: {coreretests}\n\nCore learning targets count toward the minimum needed to pass the course, and a retest is your chance to show proficiency on them now.\n\nTo sign up for a retest, use this link: {retest}\n\nIf you\'d like to go over the material first, I\'m glad to help during office hours or by email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
-].map(t => { if (RETEST_AT[t.id]) RETEST_OLD[t.id] = addSpecial(t.body); return {...t, body: addRetest(t.id, addSpecial(t.body))}; });
+].map(t => { if (RETEST_AT[t.id]) RETEST_OLD[t.id] = addSpecial(t.body); return {...t, body: addRetest(t.id, addSpecial(t.body))}; })
+  .sort((a, b) => STARTER_RANK.indexOf(a.id) - STARTER_RANK.indexOf(b.id));
+/* The Template menu's order: your own templates first, then the starters from most to least likely to be used. */
+function sortTemplates(list) {
+  const rank = t => { const i = STARTER_RANK.indexOf(t.id); return i < 0 ? -1 : i; };
+  return list.map((t, i) => [t, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
+}
 /* {retest}: the class's retest sign-up link, in its own paragraph after the sentence about help or retests (the line is left out when
    there's no link). RETEST_OLD keeps each starter's text from before, so unedited saved copies can be updated once (see migrate). */
 function addRetest(id, b) {
@@ -475,7 +482,7 @@ function fixTemplates(d) {
 /* ================= Storage ================= */
 let LOAD_PROBLEM = null, SAVE_BLOCKED = false, BANNER_OFF = false;
 function blankDB() {
-  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0, tplRetest: 0,
+  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0, tplRetest: 0, tplOrder: 0,
     work: null, me: {instructor: '', officehours: '', office: ''}, ui: {view: 'grades', cls: {}}, hist: {}};
 }
 function defGrading(c) {
@@ -534,6 +541,8 @@ function migrate(d) {
     if (d.work && RETEST_OLD[d.work.tpl] && d.work.body === RETEST_OLD[d.work.tpl]) d.work.body = addRetest(d.work.tpl, d.work.body);
     d.tplRetest = 1;
   }
+  // once: put the saved templates in the menu order (your own first, then the starters by likely use)
+  if (!d.tplOrder) { d.templates = sortTemplates(d.templates); d.tplOrder = 1; }
   if (!d.classes.find(c => c.id === d.cur)) d.cur = d.classes[0]?.id || null;
   return d;
 }
@@ -3984,7 +3993,7 @@ function setupRead(pkg) {
   });
   const tmp = fixClass({id: uid(), name: str(pkg.name), students: [], items: clone(items), grading: clone(pkg.grading)});
   const templates = (Array.isArray(pkg.templates) ? pkg.templates : []).filter(t => t && typeof t === 'object' && str(t.title) && str(t.body))
-    .map(t => ({id: str(t.id) || uid(), title: t.title, subject: str(t.subject), body: t.body}));
+    .map(t => ({id: str(t.id) || uid(), title: t.title, subject: str(t.subject), body: t.body, ...(['any', 'targets', 'weighted'].includes(t.for) ? {for: t.for} : {})}));
   return {name: str(pkg.name).trim() || 'Shared class', at: Number(pkg.at) || 0, items, grading: tmp.grading, templates};
 }
 /* Items copied with new ids; retest links and the homework average follow them. */
@@ -4212,8 +4221,17 @@ const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 const DROP_KEYS = [...DETAIL_KEYS, 'special', 'retest'];
 const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests'];
 const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special', 'retest'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retest: 'the retest sign-up link from Set up class → Progress tracker (its line is left out when there\'s none)'};
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retest: 'this class\'s retest sign-up link (Your details below; its line is left out when there\'s none)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
+/* Placeholders that only mean something in a learning-targets class (blank, so their line is left out, in a weighted class). */
+const LT_PH = ['targets', 'unmet', 'next', 'worksheets', 'coreworksheets', 'coreretests'];
+/* Which classes a template is for: 'any', 'targets' or 'weighted'. Its own setting (t.for), else the starter's, else 'targets' when it
+   uses a targets-only placeholder. Starters about a course percentage are weighted; worksheet and Core retest ones are targets. */
+const STARTER_FOR = {'st-19': 'targets', 'st-20': 'targets', 'st-21': 'targets', 'st-5': 'weighted', 'st-6': 'weighted', 'st-15': 'weighted'};
+const usesLtPh = str => LT_PH.some(k => new RegExp('\\{' + k + '\\}', 'i').test(str));
+const tplFor = t => ['any', 'targets', 'weighted'].includes(t?.for) ? t.for : STARTER_FOR[t?.id] || (usesLtPh((t?.subject || '') + (t?.body || '')) ? 'targets' : 'any');
+const clsKind = c => c?.grading.style === 'targets' ? 'targets' : 'weighted';
+const FOR_LBL = {any: 'Any class', targets: 'Learning-target classes', weighted: 'Weighted classes'};
 function loadWork(t) { DB.work = t ? {tpl: t.id, title: t.title, subject: t.subject, body: t.body} : {tpl: null, title: '', subject: '', body: ''}; }
 function ensureWork() { if (!DB.work || (DB.work.tpl && !curTpl())) loadWork(DB.templates[0] || null); }
 const isEdited = () => { const t = curTpl(), w = DB.work; return !!t && (w.title !== t.title || w.subject !== t.subject || w.body !== t.body); };
@@ -4337,25 +4355,33 @@ function renderEmails() {
 }
 function renderEmLeft() {
   const box = $('#emLeft'); if (!box) return;
-  const w = DB.work, t = curTpl();
+  const w = DB.work, t = curTpl(), c = cls(), kind = clsKind(c), other = DB.templates.filter(x => ![kind, 'any'].includes(tplFor(x)));
+  const tplOpts = l => l.map(x => `<option value="${x.id}" ${x.id === w.tpl ? 'selected' : ''}>${esc(x.title || 'Untitled')}${starterEdited(x) ? ' (edited)' : ''}</option>`).join('');
+  const phs = kind === 'targets' || S.phAll ? PH : PH.filter(k => !LT_PH.includes(k));
   box.innerHTML = `<div class="row"><h2>Message</h2><div class="grow"></div><button class="btn small" id="tplNew">＋ New template</button></div>
-    <label class="field" style="margin-top:8px"><span>Template</span><select id="tplSel">${DB.templates.map(x => `<option value="${x.id}" ${x.id === w.tpl ? 'selected' : ''}>${esc(x.title || 'Untitled')}${starterEdited(x) ? ' (edited)' : ''}</option>`).join('')}${!t ? '<option value="" selected>(custom message)</option>' : ''}</select></label>
-    <label class="field"><span>Template name</span><input type="text" id="tplTitle" value="${esc(w.title)}"></label>
+    <label class="field" style="margin-top:8px"><span>Template</span><select id="tplSel">${tplOpts(DB.templates.filter(x => tplFor(x) === 'any' || tplFor(x) === kind))}${other.length ? `<optgroup label="For ${kind === 'targets' ? 'weighted' : 'learning-target'} classes">${tplOpts(other)}</optgroup>` : ''}${!t ? '<option value="" selected>(custom message)</option>' : ''}</select></label>
+    <div class="two"><label class="field"><span>Template name</span><input type="text" id="tplTitle" value="${esc(w.title)}"></label>
+    ${t ? `<label class="field" title="Where it's listed first in the Template menu; elsewhere it's under “For … classes” at the bottom"><span>Use in</span><select id="tplFor">${Object.entries(FOR_LBL).map(([k, l]) => `<option value="${k}" ${tplFor(t) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>
     <label class="field"><span>Subject</span><input type="text" id="tplSubject" value="${esc(w.subject)}"></label>
     <label class="field"><span>Message</span><textarea id="tplBody">${esc(w.body)}</textarea></label>
-    <div class="phs" title="Click to insert">${PH.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}</div>
+    <div class="phs" title="Click to insert">${phs.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}${kind === 'weighted' ? `<button type="button" class="btn small ghost" id="phAll" style="padding:1px 8px" title="${S.phAll ? 'Hide the placeholders for learning-target classes' : 'Also show the placeholders for learning-target classes (blank here)'}">${S.phAll ? 'Fewer' : 'Show all'}</button>` : ''}</div>
+    <p class="warn" id="phWarn" style="font-size:12.5px;margin:0 0 6px" hidden></p>
     <p class="dim" style="font-size:12.5px;margin:0 0 10px">Changes here are a working draft; the template stays as it was until you save. A line whose detail is blank (like an office you haven't set, or a score a student doesn't have) is left out.</p>
     <div class="row" id="tplBtns"></div>
-    <details style="margin-top:14px" ${DB.me.instructor && !(cls()?.special || '').trim() ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}, {special}</span></summary>
+    <details style="margin-top:14px" ${DB.me.instructor && !(cls()?.special || '').trim() ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}, {special}, {retest}</span></summary>
       <label class="field" style="margin-top:8px"><span>Your name</span><input type="text" id="meName" value="${esc(DB.me.instructor)}" placeholder="Dr. Last name"></label>
       <div class="two"><label class="field"><span>Office hours</span><input type="text" id="meHours" value="${esc(DB.me.officehours)}" placeholder="Tue/Thu 2–3:30 pm"></label>
       <label class="field"><span>Office</span><input type="text" id="meOffice" value="${esc(DB.me.office)}" placeholder="Building and room"></label></div>
       <label class="field"><span>Special text for ${esc(cls()?.name || 'this class')} <code>{special}</code></span><textarea id="meSpecial" rows="2" style="min-height:0" placeholder="e.g. Reminder: Exam 2 is on Thursday, November 12, during our regular class time.">${esc(cls()?.special || '')}</textarea></label>
-      <p class="dim" style="font-size:12.5px;margin:0">Your details fill these tags in every template. Leave one blank and the line that uses it is left out. Special text is kept separately for each class.</p></details>`;
+      <label class="field"><span>Retest sign-up link for ${esc(cls()?.name || 'this class')} <code>{retest}</code></span><input type="url" id="meRetest" value="${esc(cls()?.grading.lt.handout.link || '')}" placeholder="https://… (a form where students sign up for a retest)"></label>
+      <p class="dim" style="font-size:12.5px;margin:0">Your details fill these tags in every template. Leave one blank and the line that uses it is left out. Special text and the retest link are kept separately for each class (the link is also on the progress tracker of a learning-target class).</p></details>`;
   updateTplState();
 }
 function updateTplState() {
   const t = curTpl(), ed = isEdited(), b = $('#tplBtns'); if (!b) return;
+  // targets-only placeholders in a weighted class are always blank: say which lines will be left out
+  const pw = $('#phWarn'), used = clsKind(cls()) === 'weighted' ? LT_PH.filter(k => new RegExp('\\{' + k + '\\}', 'i').test(DB.work.subject + DB.work.body)) : [];
+  if (pw) { pw.hidden = !used.length; pw.textContent = used.length ? `${used.map(k => '{' + k + '}').join(', ')} ${used.length > 1 ? 'are' : 'is'} for learning-target classes and always blank here, so ${used.length > 1 ? 'their lines are' : 'its line is'} left out.` : ''; }
   b.innerHTML = `${ed ? '<span class="warn" style="font-size:12.5px">Edited, not saved to the template</span><div class="grow"></div>' : ''}
     <button class="btn small ${ed || !t ? 'primary' : ''}" id="tplSave">${t ? 'Save template' : 'Save as template'}</button>
     ${t ? '<button class="btn small" id="tplDup">Save as new</button>' : ''}${ed ? '<button class="btn small" id="tplRevert">Revert</button>' : ''}
@@ -4373,6 +4399,8 @@ $('#v-emails').addEventListener('input', e => {
     c.special = t.value; save(); renderEmRight();
   } else if (t.id === 'meName' || t.id === 'meHours' || t.id === 'meOffice') {
     DB.me[{meName: 'instructor', meHours: 'officehours', meOffice: 'office'}[t.id]] = t.value.trim(); save(); renderEmRight();
+  } else if (t.id === 'meRetest') {
+    c.grading.lt.handout.link = t.value.trim(); courseChanged(); renderEmRight();
   } else if (t.id === 'rSearch') { S.emQ = t.value; renderEmRight(); }
   else if (t.id === 'bccTo') { DB.me.bccTo = t.value.trim(); save(); updateBccHref(); }
 });
@@ -4381,6 +4409,11 @@ $('#v-emails').addEventListener('change', async e => {
   if (t.id === 'tplSel') {
     if (isEdited() && !(await confirmDlg('Discard changes?', 'Discard your edits to this message?', 'Discard'))) { t.value = DB.work.tpl || ''; return; }
     loadWork(DB.templates.find(x => x.id === t.value) || null); save(); renderEmLeft(); renderEmRight();
+  } else if (t.id === 'tplFor') {
+    const tp = curTpl(); if (!tp) return;
+    // the starter's own tag (or the guess from its placeholders) is kept as no setting
+    if (t.value === tplFor({...tp, for: undefined})) delete tp.for; else tp.for = t.value;
+    save(); renderEmLeft(); toast(`“${tp.title}”: ${FOR_LBL[tplFor(tp)].toLowerCase()}`);
   } else if (t.id === 'emItem') { E.iid = t.value; S.emSel = null; save(); renderEmRight(); }
   else if (t.id === 'emPct') { E.pct = Math.max(0, +t.value || 0); if (E.filter === 'below') S.emSel = null; save(); renderEmRight(); }
   else if (t.id === 'emCoursePct') { E.coursePct = Math.max(0, +t.value || 0); if (E.filter === 'course') S.emSel = null; save(); renderEmRight(); }
@@ -4400,8 +4433,9 @@ $('#v-emails').addEventListener('click', async e => {
     let t = curTpl(); if (!t) { t = {id: uid(), title: '', subject: '', body: ''}; DB.templates.push(t); }
     t.title = DB.work.title.trim() || t.title || 'New template'; t.subject = DB.work.subject; t.body = DB.work.body; loadWork(t); save(); renderEmLeft(); toast('Template saved'); return;
   }
-  if (id === 'tplDup') { const t = {id: uid(), title: (DB.work.title.trim() || 'Template') + ' (copy)', subject: DB.work.subject, body: DB.work.body}; DB.templates.push(t); loadWork(t); save(); renderEmLeft(); toast('Saved as a new template'); return; }
+  if (id === 'tplDup') { const t = {id: uid(), title: (DB.work.title.trim() || 'Template') + ' (copy)', subject: DB.work.subject, body: DB.work.body, ...(curTpl()?.for ? {for: curTpl().for} : {})}; DB.templates.push(t); loadWork(t); save(); renderEmLeft(); toast('Saved as a new template'); return; }
   if (id === 'tplRevert') { loadWork(curTpl()); save(); renderEmLeft(); renderEmRight(); return; }
+  if (id === 'phAll') { S.phAll = !S.phAll; renderEmLeft(); return; }
   if (id === 'tplNew') {
     if (isEdited() && !(await confirmDlg('Discard changes?', 'Discard your edits to this message?', 'Discard'))) return;
     const t = {id: uid(), title: 'New template', subject: '{class}: ', body: 'Hi {first},\n\n\n\nBest regards,\n{instructor}'}; DB.templates.push(t); loadWork(t); save(); renderEmLeft(); renderEmRight();
