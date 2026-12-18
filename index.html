@@ -2936,12 +2936,12 @@ const ltCoreGroup = c => c.grading.lt.groups.find(g => /core/i.test(g)) || '';
 const TP_CHK = '<path d="M5.4 10.4l3.1 3.3 6.1-7.6" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>';
 const tpCirc = on => `<svg class="tp-i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.4" fill="none" stroke="#000" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
 const tpBox = on => `<svg class="tp-i" viewBox="0 0 20 20"><rect x="1.6" y="1.6" width="16.8" height="16.8" fill="none" stroke="#000" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
-const TRACKER_CSS = `@page{size:letter;margin:.5in .75in}
+const TRACKER_CSS = `@page{size:letter;margin:.15in .75in .5in}
 *{box-sizing:border-box}
 body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.tp{width:7in;height:9.94in;overflow:hidden;display:flex;flex-direction:column;break-after:page;page-break-after:always}
+.tp{width:7in;height:10.29in;overflow:hidden;display:flex;flex-direction:column;break-after:page;page-break-after:always}
 .tp:last-child{break-after:auto;page-break-after:auto}
-.tp-run{display:flex;justify-content:space-between;font-size:.9em;color:#666;margin-bottom:.3in}
+.tp-run{display:flex;justify-content:space-between;font-size:.9em;margin-bottom:.3in}
 .tp-head{display:flex;justify-content:space-between;align-items:flex-end;gap:.2in;margin-bottom:.2in}
 .tp-title{font-size:1.75em;font-weight:400;line-height:1.25}
 .tp-who{font-size:1.1em;width:2.6in;line-height:1.5}
@@ -2949,7 +2949,7 @@ body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-ser
 .tp-msg{font-size:1.02em;margin:0 0 .5em;padding-left:1.1em}.tp-msg li{margin:.1em 0}
 .tp-intro{display:flex;justify-content:space-between;gap:.25in;align-items:flex-start}
 .tp-link{font-family:Menlo,Consolas,monospace;font-size:.88em;word-break:break-all}
-.tp-qr{width:.85in;height:.85in;flex:none}
+.tp-qr{width:.61in;height:.61in;flex:none}
 .tp-legend{text-align:justify;margin:.45em 0 .2em}
 .tp-i{width:1.6em;height:1.6em;vertical-align:-.5em}
 .tp-fams{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:.16in}
@@ -3030,12 +3030,13 @@ function trackerPages(c, s, CG, F = TPF) {
 }
 function trackerLayout(c, s, CG, k, F = TPF) {
   const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
-  const X0 = 54, W = 504, TOP = 36, BOT = 756, z = n => n * k, body = z(10), lh = z(13), minGap = z(10);
+  const X0 = 54, W = 504, TOP = 18, BOT = 756, z = n => n * k, body = z(10), lh = z(13), minGap = z(10);
   const P1 = pdfPage(), P2 = pdfPage(), name = s ? plainName(s) : '';
-  const runHead = (p, left, right) => { if (left) p.text(X0, TOP + 9, left, F.plain, 9, '0.4 0.4 0.4'); p.text(X0 + W - pdfWidth(right, F.plain, 9), TOP + 9, right, F.plain, 9, '0.4 0.4 0.4'); };
+  // the page header, close to the top edge (baseline 0.2 in from it)
+  const runHead = (p, left, right) => { if (left) p.text(X0, TOP - 4, left, F.plain, 9); p.text(X0 + W - pdfWidth(right, F.plain, 9), TOP - 4, right, F.plain, 9); };
   // page 1: title and term on the left, name and email on the right (bottoms lined up)
   runHead(P1, '', 'Page 1 of 2');
-  let y = TOP + z(34);
+  let y = TOP + z(29);
   // name and email in a box on the right, level with the title and term when the title fits beside them, else below the title
   const wsz = z(11.5), who = [name, s?.email || ''].filter(Boolean);
   const boxW = Math.min(230, Math.max(180, ...who.map(t => pdfWidth(t, F.plain, wsz)))), fitSz = t => Math.min(wsz, wsz * boxW / Math.max(1, pdfWidth(t, F.plain, wsz)));
@@ -3056,7 +3057,7 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   }
   if (r && whyLines(r).length) y += z(6);
   // last updated, the sign-up link and its QR code
-  const qs = z(62), lw = W - qs - z(16); let yl = y;
+  const qs = z(44), lw = W - qs - z(16); let yl = y;
   if (s) yl += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], lw), X0, yl, lh) + (H.link ? z(8) : 0);
   if (H.link) {
     yl += pdfLines(P1, pdfWrap([{t: 'To sign up to retest on learning targets, use this link or QR code:', f: F.text, s: body}], lw), X0, yl, lh);
