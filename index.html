@@ -328,6 +328,7 @@ details summary{cursor:pointer}
 <div id="dropOverlay" class="dropov">Drop a CSV to import grades, or a backup file to restore</div>
 <input type="file" id="csvFile" accept=".csv,.txt,text/csv" hidden>
 <input type="file" id="bakFile" accept=".json,application/json" hidden>
+<input type="file" id="setupFile" accept=".json,application/json" hidden>
 
 <script>
 'use strict';
@@ -1322,7 +1323,7 @@ function renderAll() { renderClassSel(); setSaveState(); renderBanner(); renderV
 const PRIVACY_NOTE = 'Nothing is saved online: grades stay in this browser and are never uploaded, keeping student records private under FERPA.';
 function noClassHTML() {
   return `<div class="empty"><h2>No class yet</h2><div class="note">🔒 ${PRIVACY_NOTE}</div><p class="muted">Create a class, or import a Brightspace grades CSV to create one with its students and grade items.</p>
-  <div class="row"><button class="btn primary" data-go="new">＋ New class</button><button class="btn" data-go="import">Import a Brightspace CSV…</button><button class="btn" data-go="restore">Restore a backup…</button></div></div>`;
+  <div class="row"><button class="btn primary" data-go="new">＋ New class</button><button class="btn" data-go="import">Import a Brightspace CSV…</button><button class="btn" data-go="restore">Restore a backup…</button><button class="btn" data-go="setupfile">Start from a setup file…</button></div></div>`;
 }
 function needsDataHTML(c) {
   return `<div class="empty"><h2>${esc(c.name)}</h2><p class="muted">${!c.students.length && !c.items.length ? 'This class has no students or grade items yet.' : !c.students.length ? 'This class has no students yet.' : 'This class has no grade items yet.'} Import a Brightspace grades CSV to bring in both, or add them by hand.</p>
@@ -1330,10 +1331,11 @@ function needsDataHTML(c) {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-go]'); if (!b) return;
-  const g = b.dataset.go;
+  const g = b.dataset.go; e.preventDefault(); b.closest('dialog')?.close();
   if (g === 'new') newClassDialog();
   else if (g === 'import') { setView('bs'); $('#csvFile').click(); }
   else if (g === 'restore') $('#bakFile').click();
+  else if (g === 'setupfile') $('#setupFile').click();
   else if (VIEWS.includes(g)) setView(g);
 });
 
@@ -3220,7 +3222,7 @@ function handoutCardHTML(c) {
     <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
       <label class="ctl">Title <input type="text" data-ho="title" value="${esc(H.title)}" placeholder="${esc(c.name)}: Learning targets checklist" style="width:330px"></label>
       <label class="ctl">Term <input type="text" data-ho="term" value="${esc(H.term)}" placeholder="e.g. Fall 2026" style="width:130px"></label>
-      <label class="ctl" title="Shown with a QR code, which the app draws itself (nothing is sent anywhere)">Retest sign-up link <input type="url" data-ho="link" value="${esc(H.link)}" placeholder="https://…" style="width:300px"></label>
+      <label class="ctl" title="Shown with a QR code, which the app draws itself (nothing is sent anywhere).">Retest sign-up link <input type="url" data-ho="link" value="${esc(H.link)}" placeholder="https://…" style="width:300px"></label>
       ${H.link ? `<span title="QR code for ${esc(H.link)}" style="display:inline-block;width:64px;height:64px">${qrSVG(H.link)}</span>` : ''}
     </div>
     <h3>Progress grid labels</h3>
@@ -3283,7 +3285,8 @@ function renderSetup() {
    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${act}${dropped ? ' + ' + dropped + ' dropped' : ''}</span><div class="grow"></div><button class="btn" data-act="drops" ${c.students.length ? '' : 'disabled'}>Check for drops…</button><button class="btn primary" data-act="sadd">＋ Add student</button></div>
      <p class="sub">Brightspace matches students by Username (or OrgDefinedId), so keep those as Brightspace has them. Dropping hides a student and leaves them out of exports and class statistics; their grades are kept.</p>
      ${c.students.length ? `<div class="tblwrap"><table class="list"><thead><tr><th>Name</th><th>Username</th><th>OrgDefinedId</th><th>Email</th><th></th></tr></thead><tbody>${stuRows}</tbody></table></div>` : '<div class="drop">No students yet. Import a Brightspace CSV, or add them one at a time.</div>'}
-   </div></div>`;
+   </div>
+   ${shareCardHTML(c)}</div>`;
 }
 /* Weighted categories or learning targets, per class. */
 const styleSwitch = c => `<div class="seg" role="radiogroup" aria-label="How this class is graded" style="margin-left:12px"><label title="Category averages weighted by percentage, with letter cutoffs"><input type="radio" name="g-style" data-style value="weighted" ${isLT(c) ? '' : 'checked'}>Weighted categories</label><label title="A letter for meeting enough learning targets in each group, plus a WeBWorK minimum"><input type="radio" name="g-style" data-style value="targets" ${isLT(c) ? 'checked' : ''}>Learning targets</label></div>`;
@@ -3450,6 +3453,8 @@ $('#v-setup').addEventListener('click', e => {
   else if (a === 'sedit') studentDialog(tr.dataset.sid);
   else if (a === 'sum') openSummary(tr.dataset.sid);
   else if (a === 'drops') dropCheckDialog();
+  else if (a === 'sudl') setupDownloadDialog(c);
+  else if (a === 'suuse') $('#setupFile').click();
   else if (a === 'drop') { const s = stuById(c, tr.dataset.sid); s.dropped = !s.dropped; s.droppedAt = s.dropped ? Date.now() : null; courseChanged(); renderSetup(); toast(`${plainName(s)} ${s.dropped ? 'dropped (grades kept)' : 'restored'}`); }
   else if (a === 'kadd') { let n = 'New category', i = 2; while (c.grading.cats.some(k => k.name === n)) n = 'New category ' + i++; c.grading.cats.push({id: uid(), name: n, weight: 0, drop: 0, mode: 'equal'}); courseChanged(); renderSetup(); const inp = $(`#courseCard tbody tr:last-child input[data-k=name]`); if (inp) { inp.focus(); inp.select(); } }
   else if (a === 'kdel') { c.grading.cats = c.grading.cats.filter(k => k.id !== tr.dataset.kid); courseChanged(); renderSetup(); }
@@ -3932,16 +3937,151 @@ async function deleteStudent(sid) {
   S.undo = []; S.redo = []; courseChanged(); renderView();
   toast(`Deleted ${plainName(s)}`, {action: {label: 'Undo', fn: () => restoreBin(e.id)}});
 }
+/* ---- share setup ---- */
+/* A class's setup without students, grades or notes, to share with other instructors: grade items, the course grade setup,
+   learning targets (groups, rules, names, descriptions) and the progress tracker (retest link included); email templates optional. */
+const SETUP_KIND = 'gradebook-setup';
+function setupPkg(c, withTpl) {
+  const keys = ['id', 'name', 'cat', 'type', 'max', 'pf', 'lt', 'part', 'lock', 'noExp', 'retestOf', 'formula', 'counts', 'export'];
+  const items = c.items.map(it => Object.fromEntries(keys.filter(k => it[k] !== undefined && it[k] !== null).map(k => [k, clone(it[k])])));
+  return {kind: SETUP_KIND, v: 1, at: Date.now(), name: c.name, items, grading: clone(c.grading), ...(withTpl ? {templates: clone(DB.templates)} : {})};
+}
+/* A setup file's contents made safe to use (it may come from anyone): null when it isn't a setup file. */
+function setupRead(pkg) {
+  if (!pkg || pkg.kind !== SETUP_KIND || !Array.isArray(pkg.items) || !pkg.grading || typeof pkg.grading !== 'object' || Array.isArray(pkg.grading)) return null;
+  const str = v => typeof v === 'string' ? v : '', seen = new Set();
+  const items = pkg.items.filter(it => it && typeof it === 'object' && str(it.name).trim()).map(it => {
+    let id = str(it.id); if (!id || seen.has(id)) id = uid(); seen.add(id);
+    const o = {id, name: it.name.trim(), cat: str(it.cat), type: it.type === 'text' ? 'text' : 'num', max: Number.isFinite(+it.max) && +it.max > 0 ? +it.max : 100, retestOf: str(it.retestOf) || null};
+    if (it.pf === true) { o.pf = true; o.lt = str(it.lt); o.part = ['worksheet', 'exam'].includes(it.part) ? it.part : ''; }
+    if (it.lock === true) o.lock = true; if (it.noExp === true) o.noExp = true;
+    if (typeof it.formula === 'string') { o.formula = it.formula; o.counts = it.counts === true; o.export = it.export === true; }
+    return o;
+  });
+  const tmp = fixClass({id: uid(), name: str(pkg.name), students: [], items: clone(items), grading: clone(pkg.grading)});
+  const templates = (Array.isArray(pkg.templates) ? pkg.templates : []).filter(t => t && typeof t === 'object' && str(t.title) && str(t.body))
+    .map(t => ({id: str(t.id) || uid(), title: t.title, subject: str(t.subject), body: t.body}));
+  return {name: str(pkg.name).trim() || 'Shared class', at: Number(pkg.at) || 0, items, grading: tmp.grading, templates};
+}
+/* Items copied with new ids; retest links and the homework average follow them. */
+function setupItems(items, grading) {
+  const ids = new Map(items.map(it => [it.id, uid()]));
+  const out = items.map(it => { const o = {...clone(it), id: ids.get(it.id), exportedAt: null, bsHeader: null, bsName: null, retestOf: it.retestOf ? ids.get(it.retestOf) || null : null}; delete o.expSnap; return o; });
+  return {items: out, grading: setupGrading(grading, ids)};
+}
+function setupGrading(grading, ids) {
+  const G = clone(grading), m = /^item:(.+)$/.exec(G.lt?.ww || '');
+  if (m) G.lt.ww = ids.has(m[1]) ? 'item:' + ids.get(m[1]) : '';
+  return G;
+}
+/* Which of a class's items each setup item is: credit items by target code and part, others by name (case and accents ignored). */
+function setupPlan(c, P) {
+  const used = new Set(), match = new Map(), same = (x, s) => isCalc(x) === isCalc(s) && (x.type === 'text') === (s.type === 'text');
+  for (const s of P.items) {
+    let x = s.pf && s.lt ? c.items.find(y => !used.has(y.id) && y.pf && ltKey(y.lt || '') === ltKey(s.lt) && (y.part || '') === s.part && same(y, s)) : null;
+    x ||= c.items.find(y => !used.has(y.id) && normN(y.name) === normN(s.name) && same(y, s));
+    if (x) { used.add(x.id); match.set(s.id, x); }
+  }
+  return {match, add: P.items.filter(s => !match.has(s.id)), left: c.items.filter(x => !used.has(x.id))};
+}
+/* Use a setup on a class that already has items: matched items take the file's category and settings, missing ones are added
+   (when asked), and the course grade, targets and tracker setup are replaced. Students, grades and notes are never touched. */
+function setupApply(c, P, addMissing) {
+  const plan = setupPlan(c, P), ids = new Map([...plan.match].map(([sid, x]) => [sid, x.id]));
+  for (const [sid, x] of plan.match) {
+    const sI = P.items.find(i => i.id === sid);
+    x.cat = sI.cat; for (const k of ['lock', 'noExp']) { if (sI[k] && !isCalc(x)) x[k] = true; else delete x[k]; }
+    if (x.pf && sI.pf) { x.lt = sI.lt; x.part = sI.part; }
+    if (isCalc(x)) { x.formula = sI.formula; x.counts = sI.counts; x.export = sI.export; }
+  }
+  if (addMissing) for (const sI of plan.add) { const id = uid(); ids.set(sI.id, id); c.items.push({...clone(sI), id, exportedAt: null, bsHeader: null, bsName: null}); }
+  for (const sI of P.items) { const it = itemById(c, ids.get(sI.id)); if (it && !isCalc(it)) it.retestOf = sI.retestOf ? ids.get(sI.retestOf) || null : null; }
+  c.grading = setupGrading(P.grading, ids);
+  fixClass(c);
+}
+/* Shared email templates that aren't here yet (same id and text = already here). */
+function setupNewTemplates(P) {
+  return P.templates.filter(t => !DB.templates.some(x => x.id === t.id && x.body === t.body && x.subject === t.subject && x.title === t.title)
+    && !(STARTERS.some(st => st.id === t.id && st.body === t.body) && (DB.removedStarters.includes(t.id) || DB.templates.some(x => x.id === t.id))));
+}
+function setupAddTemplates(P, list) {
+  for (const t of list) DB.templates.push({...clone(t), id: DB.templates.some(x => x.id === t.id) ? uid() : t.id, title: DB.templates.some(x => x.title === t.title) ? `${t.title} (from ${P.name})` : t.title});
+}
+function setupDownloadDialog(c) {
+  const T = ltTargets(c), H = c.grading.lt.handout;
+  openDialog({title: 'Download setup',
+    body: `<p>A file another instructor can use with this app (<b>Set up class → Share setup → Use a setup file</b>) to start their class with your setup:</p>
+      <ul class="tight"><li>${plural(c.items.length, 'grade item')} (names, categories, out of, credit / no credit, target codes, retests, formulas)</li>
+      <li>the course grade setup (${c.grading.style === 'targets' ? 'graded by learning targets: groups, letter rules, at-risk rules' : 'weighted categories, cutoffs, at-risk rules'})</li>
+      ${T.length ? `<li>${plural(T.length, 'learning target')} with names and groups (${T.filter(t => t.desc).length} with descriptions)</li>` : ''}
+      ${T.length ? `<li>the progress tracker: title, term, labels, group headings${H.link ? ' and the retest link' : ''}</li>` : ''}</ul>
+      <p class="muted">No students, grades, notes, email log or Brightspace links.</p>
+      <label class="row" style="margin-top:6px"><input type="checkbox" id="su-tpl"> Include my email templates (${DB.templates.length})</label>`,
+    buttons: [{label: 'Cancel'}, {label: '⬇ Download', primary: true, onClick: d => {
+      download(`${safeName(c.name)} setup.json`, JSON.stringify(setupPkg(c, $('#su-tpl', d).checked), null, 1), 'application/json'); toast('Downloaded the setup');
+    }}]});
+}
+function setupUseDialog(pkg, fname) {
+  const P = setupRead(pkg); if (!P) { toast('That file isn\'t a Gradebook setup file', {warn: true}); return; }
+  const c = cls(), T = fixClass({id: uid(), name: P.name, students: [], items: clone(P.items), grading: clone(P.grading)}), LT = ltTargets(T), H = P.grading.lt.handout;
+  const fit = c && c.items.length ? setupPlan(c, P).match.size : 0;
+  const st = {to: c && fit >= Math.max(1, P.items.length / 2) ? 'this' : 'new', add: true, tpl: false}, newT = setupNewTemplates(P);
+  let name = P.name, i = 2; while (DB.classes.some(x => normN(x.name) === normN(name))) name = `${P.name} ${i++}`;
+  const names = (l, n = 12) => esc(l.slice(0, n).map(x => x.name).join(', ')) + (l.length > n ? `, and ${l.length - n} more` : '');
+  const prev = () => {
+    if (st.to === 'new') return `<p>Creates a class with the ${plural(P.items.length, 'item')} and settings. Then import its roster and grades from Brightspace (Import &amp; export).</p>`;
+    const plan = setupPlan(c, P);
+    return `<ul class="tight"><li>Matches <b>${plan.match.size}</b> of this class's items (credit items by target code and part, others by name); they take the file's category and settings.</li>
+      ${plan.add.length ? `<li><label style="display:inline"><input type="checkbox" id="su-add" ${st.add ? 'checked' : ''}> Add ${plural(plan.add.length, 'item')} this class doesn't have</label>: <span class="muted">${names(plan.add)}</span></li>` : ''}
+      ${plan.left.length ? `<li>Leaves ${plural(plan.left.length, 'item')} the file doesn't have as they are: <span class="muted">${names(plan.left)}</span></li>` : ''}
+      <li>Replaces the course grade setup${LT.length ? ', learning targets (groups, rules, names, descriptions) and progress tracker' : ''}.</li></ul>
+      <p class="muted">Students, grades and notes aren't touched. An automatic copy is made first (Manage data).</p>`;
+  };
+  openDialog({title: 'Use a setup file', wide: 640,
+    body: `<p><b>${esc(P.name)}</b>${P.at ? ` <span class="muted">· shared ${esc(fmtDate(P.at))}</span>` : ''}: ${plural(P.items.length, 'item')}, ${P.grading.style === 'targets' ? 'graded by learning targets' : 'weighted categories'}${LT.length ? `, ${plural(LT.length, 'learning target')} (${LT.filter(t => t.desc).length} with descriptions)` : ''}${H.title ? `, tracker “${esc(H.title)}”` : ''}${H.link ? ', retest link' : ''}.</p>
+      <div class="seg" role="radiogroup" aria-label="Use it for" style="margin:6px 0 10px">
+        <label><input type="radio" name="su-to" value="new" ${st.to === 'new' ? 'checked' : ''}> A new class</label>
+        ${c ? `<label><input type="radio" name="su-to" value="this" ${st.to === 'this' ? 'checked' : ''}> This class: ${esc(c.name)}</label>` : ''}</div>
+      <label class="field" id="su-namef" ${st.to === 'new' ? '' : 'hidden'}><span>Class name</span><input type="text" id="su-name" value="${esc(name)}"></label>
+      <div id="su-prev">${prev()}</div>
+      ${newT.length ? `<label class="row" style="margin-top:6px;flex-wrap:wrap"><input type="checkbox" id="su-tpl2"> Add ${plural(newT.length, 'email template')} from the file: <span class="muted">${esc(newT.slice(0, 6).map(t => t.title).join(', '))}${newT.length > 6 ? '…' : ''}</span></label>` : ''}`,
+    onOpen: d => d.addEventListener('change', e => {
+      const t = e.target;
+      if (t.name === 'su-to') { st.to = t.value; $('#su-namef', d).hidden = st.to !== 'new'; $('#su-prev', d).innerHTML = prev(); }
+      else if (t.id === 'su-add') st.add = t.checked;
+    }),
+    buttons: [{label: 'Cancel'}, {label: 'Use setup', primary: true, onClick: d => {
+      const tpl = !!$('#su-tpl2', d)?.checked;
+      if (st.to === 'new') {
+        const nm = $('#su-name', d).value.trim(); if (!nm) { toast('Give the class a name', {warn: true}); return false; }
+        if (DB.classes.some(x => normN(x.name) === normN(nm))) { toast('A class with that name already exists', {warn: true}); return false; }
+        const n = newClass(nm), r = setupItems(P.items, P.grading); n.items = r.items; n.grading = r.grading; fixClass(n);
+        if (tpl) setupAddTemplates(P, newT);
+        DB.cur = n.id; courseChanged(); loadUI(); renderAll(); setView('setup'); toast(`Created ${nm} from the setup${tpl ? ` and added ${plural(newT.length, 'template')}` : ''}`);
+        return;
+      }
+      snapshot('before', `Before using the setup ${fname} on ${c.name}`);
+      const before = {items: clone(c.items), grading: clone(c.grading)}, tplBefore = clone(DB.templates);
+      setupApply(c, P, st.add); if (tpl) setupAddTemplates(P, newT);
+      courseChanged(); renderAll();
+      toast(`Used the setup on ${c.name}`, {action: {label: 'Undo', fn: () => { c.items = before.items; c.grading = before.grading; DB.templates = tplBefore; fixClass(c); courseChanged(); renderAll(); toast('Setup undone'); }}});
+    }}]});
+}
+const shareCardHTML = c => `<div class="card"><div class="row"><h2>Share setup</h2><span class="muted">with other instructors</span><div class="grow"></div>
+    <button class="btn" data-act="suuse">Use a setup file…</button><button class="btn" data-act="sudl" ${c.items.length ? '' : 'disabled'}>⬇ Download setup…</button></div>
+    <p class="sub">A setup file has this class's grade items, course grade setup${ltTargets(c).length ? ', learning targets with their descriptions, and the progress tracker (retest link included)' : ''}, and optionally your email templates. No students, grades or notes. Another instructor uses it to start a new class or to set up one they've imported from Brightspace.</p></div>`;
+
 function newClassDialog() {
   const others = DB.classes.slice().sort((a, b) => natCmp(a.name, b.name));
   openDialog({title: 'New class',
     body: `<label class="field"><span>Class name</span><input type="text" id="n-name" placeholder="e.g. Math 2413 · Sec 05 · Fall 2026"></label>
-      ${others.length ? `<label class="field"><span>Copy setup from (optional)</span><select id="n-copy"><option value="">Don't copy — start empty</option>${others.map(c => `<option value="${c.id}">${esc(c.name)} (${c.items.length} items)</option>`).join('')}</select></label><p class="dim" style="margin:0;font-size:12.5px">Copies the grade items (names, categories, maximums) and the course-grade setup, not students or grades. Handy for a second section.</p>` : ''}`,
+      ${others.length ? `<label class="field"><span>Copy setup from (optional)</span><select id="n-copy"><option value="">Don't copy — start empty</option>${others.map(c => `<option value="${c.id}">${esc(c.name)} (${c.items.length} items)</option>`).join('')}</select></label><p class="dim" style="margin:0;font-size:12.5px">Copies the grade items (names, categories, maximums) and the course-grade setup, not students or grades. Handy for a second section.</p>` : ''}
+      <p class="dim" style="margin:8px 0 0;font-size:12.5px">Have a setup file from another instructor? <a href="#" data-go="setupfile">Start from a setup file…</a></p>`,
     buttons: [{label: 'Cancel'}, {label: 'Create', primary: true, onClick: d => {
       const name = $('#n-name', d).value.trim(); if (!name) { toast('Give the class a name', {warn: true}); return false; }
       if (DB.classes.some(c => normN(c.name) === normN(name))) { toast('A class with that name already exists', {warn: true}); return false; }
       const c = newClass(name); const src = $('#n-copy', d)?.value;
-      if (src) { const o = DB.classes.find(x => x.id === src); c.items = o.items.map(it => ({...it, id: uid(), exportedAt: null, bsHeader: null, bsName: null})); c.grading = clone(o.grading); }
+      if (src) { const o = DB.classes.find(x => x.id === src), r = setupItems(o.items, o.grading); c.items = r.items; c.grading = r.grading; fixClass(c); }
       DB.cur = c.id; courseChanged(); loadUI(); renderAll(); toast(`Created ${name}`);
     }}], onOpen: d => $('#n-name', d).focus()});
 }
@@ -5245,9 +5385,15 @@ function startRestore(pkg, sourceLabel, defMode = 'merge') {
 }
 async function restoreFile(text, fname) {
   let pkg; try { pkg = JSON.parse(text); } catch { toast('That file isn\'t a Gradebook backup', {warn: true}); return; }
+  if (pkg && pkg.kind === SETUP_KIND) { setupUseDialog(pkg, fname); return; }
   startRestore(pkg, fname, 'merge');
 }
 $('#bakFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreFile(await f.text(), f.name); });
+$('#setupFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let pkg; try { pkg = JSON.parse(await f.text()); } catch { pkg = null; }
+  setupUseDialog(pkg, f.name);
+});
 
 /* ================= Drag & drop ================= */
 let dragN = 0;
