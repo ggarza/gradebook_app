@@ -79,6 +79,8 @@ table.grid{border-collapse:separate;border-spacing:0;table-layout:fixed}
 .colsmenu{position:absolute;z-index:20;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.45);min-width:230px}
 .colsmenu h4{margin:6px 0 4px;font-size:12px;color:var(--muted);font-weight:600}.colsmenu h4:first-child{margin-top:0}
 .colsmenu label{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13.5px;cursor:pointer}.colsmenu .dim{font-size:12px}
+.colsmenu{display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 16px)}.colsmenu[hidden]{display:none}.colslist{overflow:auto;min-height:0;flex:1;padding-right:4px}
+.colsmenu .colscat{margin-top:4px}.colsmenu .colsit{padding-left:22px}
 .crs .lt{display:inline-block;min-width:16px;margin-left:6px;font-weight:700;color:var(--muted)}
 /* Course grades heatmap and assignment check: the same colors as tinted cells. */
 table.list td.g-a{color:var(--green);background:rgba(62,207,142,.12)}table.list td.g-b{color:var(--accent);background:rgba(91,157,255,.12)}
@@ -287,7 +289,7 @@ details summary{cursor:pointer}
       <label class="ctl">Only missing <select id="missingSel"></select></label>
       <label class="ctl" id="droppedCtl"><input type="checkbox" id="showDropped"> Show dropped</label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
-      <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide extra columns: category averages and Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
+      <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
       <button class="btn small ghost" id="clearF">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
     </div>
@@ -867,7 +869,7 @@ function cui() {
   const u = DB.ui.cls[c.id] ||= {};
   u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
-  u.cols ||= {cats: [], missing: false};
+  u.cols ||= {cats: [], missing: false}; u.hide ||= [];
   delete u.review;   // the old Review class tab
   u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false;
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
@@ -1087,7 +1089,7 @@ const W = {stu: 230, crs: 94, num: 124, text: 220};
 function computeVis() {
   const c = cls(); if (!c) { S.vis = {stu: [], items: []}; return; }
   S.CG = computeCourse(c);
-  let items = c.items.slice();
+  const hid = hiddenIds(c); let items = c.items.filter(it => !hid.has(it.id));
   if (S.cats.size) items = items.filter(it => S.cats.has(it.cat));
   const toks = S.itemQ.split(',').map(t => fold(t)).filter(Boolean);
   if (toks.length) items = items.filter(it => { const n = fold(it.name + ' ' + it.cat); return toks.some(t => t.split(/\s+/).every(w => n.includes(w))); });
@@ -1173,9 +1175,10 @@ function renderGrades() {
 }
 function renderFilterUI() {
   const c = cls(); if (!c) return;
-  // a chip per category of entered items; formula columns don't add chips
+  // a chip per category of entered items; formula columns don't add chips (show or hide them in Columns)
   const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
+  const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
   $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('') : '';
   $('#missingSel').innerHTML = '<option value="">— off —</option>' + c.items.map(it => `<option value="${it.id}">${esc(it.name)}</option>`).join('');
   $('#missingSel').value = S.missing;
@@ -1236,16 +1239,44 @@ function xcCell(c, s, x, r) {
   const tip = cr.rows.length ? cr.rows.map(rw => `${rw.it.name}: ${rw.v === '' ? 'missing (0)' : rw.v + '/' + rw.from.max}${rw.from !== rw.it ? ` (${rw.from.name})` : ''}${cr.dropped.has(rw.it.id) ? ' (dropped)' : ''}`).join('\n') : 'No graded items yet';
   return {txt: fmtPct(cr.pct), cls: gradeCls(c, cr.pct), tip: `${x.k.name} ${fmtPct(cr.pct)}${cr.pct != null ? ` (${letterFor(c, cr.pct)}${colorWhy(c, cr.pct)})` : ''}\n${tip}`};
 }
+/* Grade item columns hidden on Enter grades (per class, remembered). */
+function hiddenIds(c) { const u = cui(); if (!u) return new Set(); u.hide = u.hide.filter(id => itemById(c, id)); return new Set(u.hide); }
+function setHidden(ids, hide) { const u = cui(), h = new Set(u.hide); for (const id of ids) hide ? h.add(id) : h.delete(id); u.hide = [...h]; }
+/* Show a column that's about to be jumped to. */
+function unhide(iid) { const u = cui(); if (u && u.hide.includes(iid)) { u.hide = u.hide.filter(x => x !== iid); save(); } }
 function renderColsMenu() {
   const c = cls(), m = $('#colsMenu'); if (!c || !m) return; const u = cui();
   const cats = c.grading.cats.filter(k => c.items.some(it => it.type === 'num' && it.cat === k.name));
-  m.innerHTML = `<h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
+  const hid = hiddenIds(c), groups = []; for (const it of c.items) { let g = groups.find(x => x.cat === it.cat); if (!g) groups.push(g = {cat: it.cat, items: []}); g.items.push(it); }
+  const q = m.querySelector('#colsQ')?.value || '', box = m.querySelector('.colslist'), top = box ? box.scrollTop : 0;
+  m.innerHTML = `<div class="row" style="gap:6px;margin-bottom:6px"><input type="search" id="colsQ" placeholder="Find column" value="${esc(q)}" autocomplete="off" style="flex:1;min-width:0;padding:4px 8px">
+      <button class="btn small" data-cols="show" title="Show every grade item column">Show all</button><button class="btn small" data-cols="hide" title="Hide every grade item column, category average and the Missing count">Hide all</button></div>
+    <div class="colslist">
+    <h4>Grade items <span class="dim" style="font-weight:400">${c.items.length - hid.size} of ${c.items.length} shown</span></h4>
+    ${groups.map((g, gi) => { const on = g.items.filter(it => !hid.has(it.id)).length;
+      return `<div class="colsgrp"><label class="colscat"><input type="checkbox" data-hcat="${gi}" ${on === g.items.length ? 'checked' : ''} ${on && on < g.items.length ? 'data-mixed' : ''}><b>${esc(g.cat || 'No category')}</b> <span class="dim">${on}/${g.items.length}</span></label>
+        ${g.items.map(it => `<label class="colsit" data-name="${esc(fold(it.name + ' ' + it.cat))}"><input type="checkbox" data-hit="${it.id}" ${hid.has(it.id) ? '' : 'checked'}>${isCalc(it) ? '<span class="ifx">ƒ</span>' : ''}${esc(it.name)}</label>`).join('')}</div>`; }).join('') || '<div class="dim">No grade items yet.</div>'}
+    <h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
     <h4>Other</h4><label><input type="checkbox" data-xmiss ${u.cols.missing ? 'checked' : ''}>Missing count</label>
-    <div class="dim" style="margin-top:6px">Pinned next to Course, remembered for this class.</div>`;
+    <div class="dim" style="margin-top:6px">Averages and Missing are pinned next to Course. Everything here is remembered for this class.</div></div>`;
+  for (const x of m.querySelectorAll('[data-mixed]')) x.indeterminate = true;
+  m._groups = groups; filterColsMenu(); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
+}
+function filterColsMenu() {
+  const m = $('#colsMenu'), toks = fold(m.querySelector('#colsQ')?.value || '').split(/\s+/).filter(Boolean);
+  for (const l of m.querySelectorAll('.colsit')) l.hidden = !toks.every(t => l.dataset.name.includes(t));
+  for (const g of m.querySelectorAll('.colsgrp')) g.hidden = ![...g.querySelectorAll('.colsit')].some(l => !l.hidden);
+}
+/* Keep the menu on screen: shift it left if it would run past the window's right edge, and fit its height. */
+function placeColsMenu() {
+  const m = $('#colsMenu'); m.style.left = '0px';
+  const r = m.getBoundingClientRect(), over = r.right - (window.innerWidth - 8);
+  if (over > 0) m.style.left = -Math.min(over, Math.max(0, r.left - 8)) + 'px';
+  m.style.maxHeight = Math.max(200, window.innerHeight - m.getBoundingClientRect().top - 12) + 'px';
 }
 function toggleColsMenu(open) {
   const m = $('#colsMenu'); open ??= m.hidden;
-  if (open) { renderColsMenu(); m.hidden = false; m.querySelector('input')?.focus(); } else { m.hidden = true; }
+  if (open) { renderColsMenu(); m.hidden = false; placeColsMenu(); m.querySelector('#colsQ')?.focus(); } else { m.hidden = true; }
 }
 function renderGrid() {
   computeVis();
@@ -1288,7 +1319,7 @@ function renderStatus() {
   const act = c.students.filter(s => S.showDropped || !s.dropped).length;
   $('#statusbar').innerHTML = `<button class="btn small" data-sb="undo" title="Undo (${CMD}Z)" ${S.undo.length ? '' : 'disabled'}>↶ Undo</button><button class="btn small" data-sb="redo" title="Redo (${CMD}Y)" ${S.redo.length ? '' : 'disabled'}>↷ Redo</button>
     <button class="btn small" data-sb="note" title="Add or edit a note on the selected cell (N or ${ALT}N)">📝 Note</button><button class="btn small" data-sb="sum" title="Open the selected student's summary (I or ${ALT}I)">Summary</button><button class="btn small" data-sb="hist" title="Every grade and note change, with Revert and Move (H for the selected cell, ${ALT}H for the class)">🕘 History</button>
-    <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items · ${changed} changed this session</span><span class="grow"></span>
+    <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items${hiddenIds(c).size ? ` (<a href="#" data-sb="cols" title="Show or hide columns">${hiddenIds(c).size} hidden</a>)` : ''} · ${changed} changed this session</span><span class="grow"></span>
     <span class="legend"><span class="sw" style="background:var(--chg)"></span>changed</span>
     <span class="legend"><span class="dot"></span>not exported yet</span>
     <span class="legend"><span class="tri"></span>note</span>
@@ -1494,7 +1525,7 @@ $('#catChips').addEventListener('click', e => {
   const k = b.dataset.cat; if (!k) S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
   renderFilterUI(); renderGrid();
 });
-$('#missingSel').addEventListener('change', e => { S.missing = e.target.value; renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); selMoved(S.act.sid); } focusGrid(); });
+$('#missingSel').addEventListener('change', e => { S.missing = e.target.value; if (S.missing) unhide(S.missing); renderFilterUI(); renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); selMoved(S.act.sid); } focusGrid(); });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
@@ -1502,7 +1533,19 @@ $('#colsMenu').addEventListener('change', e => {
   const u = cui(); if (!u) return; const t = e.target;
   if (t.dataset.xcat) u.cols.cats = t.checked ? [...new Set([...u.cols.cats, t.dataset.xcat])] : u.cols.cats.filter(id => id !== t.dataset.xcat);
   else if (t.hasAttribute('data-xmiss')) u.cols.missing = t.checked;
-  save(); renderGrid(); paintActive(false);
+  else if (t.dataset.hit) setHidden([t.dataset.hit], !t.checked);
+  else if (t.dataset.hcat) setHidden($('#colsMenu')._groups[+t.dataset.hcat].items.map(it => it.id), !t.checked);
+  else return;
+  colsChanged();
+});
+function colsChanged() { save(); renderFilterUI(); renderGrid(); paintActive(false); renderColsMenu(); }
+$('#colsMenu').addEventListener('input', e => { if (e.target.id === 'colsQ') filterColsMenu(); });
+$('#colsMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-cols]'); if (!b) return; e.stopPropagation();   // the menu re-renders, so the outside-click check would close it
+  const c = cls(), u = cui();
+  if (b.dataset.cols === 'show') u.hide = [];
+  else { u.hide = c.items.map(it => it.id); u.cols.cats = []; u.cols.missing = false; }
+  colsChanged();
 });
 $('#colsMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleColsMenu(false); focusGrid(); } });
 document.addEventListener('click', e => { const m = $('#colsMenu'); if (m && !m.hidden && !e.target.closest('#colsMenu,#colsBtn')) m.hidden = true; });
@@ -1514,6 +1557,7 @@ $('#statusbar').addEventListener('click', e => {
   else if (a === 'note') { if (S.act.sid && S.act.iid) noteDialog(S.act.sid, S.act.iid); return; }
   else if (a === 'sum') { if (S.act.sid) openSummary(S.act.sid); return; }
   else if (a === 'hist') { historyDialog(); return; }
+  else if (a === 'cols') { e.preventDefault(); e.stopPropagation(); toggleColsMenu(true); return; }
   focusGrid();
 });
 
@@ -1720,7 +1764,7 @@ function assignCheckHTML(c, CG, u) {
 /* Open an item's column on Enter grades, clearing filters that would hide it. */
 function goToColumn(iid) {
   const c = cls(), it = itemById(c, iid); if (!it) return;
-  if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+  unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
   if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
   S.act.iid = iid; setView('grades'); renderFilterUI(); renderGrid(); paintActive(); focusGrid();
 }
@@ -3290,7 +3334,7 @@ function applyImport(quick = false) {
   // stay on the current tab; on Enter grades, jump to the imported item (clearing filters that would hide it)
   if (S.view === 'grades' && iidFor.size >= 1) {
     const iid = [...iidFor.values()][0], it = itemById(c, iid);
-    if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+    unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
     if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
     S.act.iid = iid; renderFilterUI(); renderGrid(); paintActive();
   }
@@ -3855,7 +3899,7 @@ function keysDialog() {
     ${r(`<kbd>I</kbd> or <kbd>${ALT}I</kbd>`, 'The selected student\'s summary')}
     ${r(`<kbd>H</kbd> / <kbd>${ALT}H</kbd>`, 'Change history for the selected cell / the whole class (Revert, Move)')}
     ${r(`<kbd>${ALT}R</kbd>`, 'Re-sort the rows after editing')}
-    ${r(`<kbd>${ALT}K</kbd>`, 'Columns menu: show category averages or the Missing count next to Course')}
+    ${r(`<kbd>${ALT}K</kbd>`, 'Columns menu: show or hide any column, category averages and the Missing count')}
     ${r(`<kbd>${CMD}Z</kbd>`, 'Undo (grades and notes)')}
     ${r(`<kbd>${CMD}${isMac ? '⇧' : 'Shift+'}Z</kbd> <kbd>${CMD}Y</kbd>`, 'Redo')}
     ${r(`<kbd>${CMD}S</kbd>`, 'Download a backup')}
