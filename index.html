@@ -1133,7 +1133,7 @@ function arrowFor(key) {
 function thItem(c, it) {
   const st = itemStats(c, it);
   const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
-  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat)}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
+  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
@@ -1180,7 +1180,7 @@ function renderFilterUI() {
   const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
-  $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}" title="Show only ${esc(k)} items (formula columns in ${esc(k)} too). Click more chips to add their categories.">${esc(k)}</button>`).join('') : '';
+  $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${k ? esc(k) : NOCAT}" title="Show only ${k ? esc(k) + ' items (formula columns in ' + esc(k) + ' too)' : 'items without a category'}. Click more chips to add their categories.">${esc(catLabel(k))}</button>`).join('') : '';
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
@@ -1523,7 +1523,7 @@ $('#stuQ').addEventListener('input', e => { S.stuQ = e.target.value; renderGrid(
 $('#itemQ').addEventListener('input', e => { S.itemQ = e.target.value; renderGrid(); });
 $('#catChips').addEventListener('click', e => {
   const b = e.target.closest('[data-cat]'); if (!b) return;
-  const k = b.dataset.cat; if (!k) S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
+  const raw = b.dataset.cat, k = raw === NOCAT ? '' : raw; if (raw === '') S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
   renderFilterUI(); renderGrid();
 });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
@@ -1914,7 +1914,7 @@ function renderStats() {
   // ---- compared with the rest of its category, and retests
   const comp = [];
   const peers = c.items.filter(i => i.type === 'num' && i.cat === it.cat && !retestOrig(c, i) && CG.giv.has(i.id)).map(i => ({i, m: itemStats(c, i).mean})).filter(p => p.m != null);
-  if (!orig && peers.length > 1 && avg != null) {
+  if (!orig && it.cat && peers.length > 1 && avg != null) {
     const others = peers.filter(p => p.i !== it), om = others.reduce((a, p) => a + p.m, 0) / others.length, rank = [...peers].sort((a, b) => b.m - a.m).findIndex(p => p.i === it) + 1;
     comp.push(`Compared with the other ${plural(others.length, esc(it.cat) + ' item')}: their class average is ${fmtPct(om)}, so this one is <b class="${avg >= om ? 'ok' : 'warn'}">${avg >= om ? '+' : ''}${r1(avg - om)} points</b>${rank ? ` (${rank === 1 ? 'highest' : rank === peers.length ? 'lowest' : `${rank} of ${peers.length}`} in ${esc(it.cat)})` : ''}.`);
   }
@@ -2184,15 +2184,15 @@ function renderSetup() {
   syncCats(c);
   const act = c.students.filter(s => !s.dropped).length, dropped = c.students.length - act;
   for (const id of [...S.itemSel]) if (!itemById(c, id)) S.itemSel.delete(id);
-  const catOpts = (cur, extra = '') => catNames(c).map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('') + extra;
+  const catOpts = (cur, extra = '') => `<option value="${NOCAT}" ${cur === '' ? 'selected' : ''}>No category</option>` + catNames(c).map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('') + extra;
   const NEWCAT = '<option value="__newcat__">＋ New category…</option>';
   const fx = fstate(c);
   const itemsRows = c.items.map((it, i) => {
     const st = itemStats(c, it), orig = retestOrig(c, it);
-    const catCell = orig ? `<span title="A retest is always in its original's category">${esc(it.cat)}</span>`
+    const catCell = orig ? `<span title="A retest is always in its original's category">${esc(catLabel(it.cat))}</span>`
       : `<select data-icat aria-label="Category of ${esc(it.name)}" style="max-width:170px;padding:3px 6px">${catOpts(it.cat, NEWCAT)}</select>`;
     return `<tr data-id="${it.id}"><td><input type="checkbox" data-isel ${S.itemSel.has(it.id) ? 'checked' : ''} aria-label="Select ${esc(it.name)}"></td><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
-      <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}${fx.out.has(it.id) ? ` <span class="dim" style="font-size:12px">counts through ${esc(fx.out.get(it.id).map(x => x.name).join(', '))}</span>` : ''}${isCalc(it) ? `<div class="dim" style="font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:normal" title="${esc(it.formula)}">= ${esc(it.formula.length > 70 ? it.formula.slice(0, 70) + '…' : it.formula)}</div>${fError(c, it) ? `<div class="bad" style="font-size:12px">${esc(fError(c, it))}</div>` : ''}` : ''}</td><td>${catCell}</td><td>${isCalc(it) ? `<span title="${it.counts ? 'Counts toward the course grade' : 'Shown only; doesn\'t count'}">ƒ Formula${it.counts ? '' : ' <span class="dim">(shown)</span>'}</span>` : it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
+      <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}${fx.out.has(it.id) ? ` <span class="dim" style="font-size:12px">counts through ${esc(fx.out.get(it.id).map(x => x.name).join(', '))}</span>` : ''}${isCalc(it) ? `<div class="dim" style="font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:normal" title="${esc(it.formula)}">= ${esc(it.formula.length > 70 ? it.formula.slice(0, 70) + '…' : it.formula)}</div>${fError(c, it) ? `<div class="bad" style="font-size:12px">${esc(fError(c, it))}</div>` : ''}` : ''}</td><td>${catCell}${noCatWarn(c, it) ? '<div class="warn" style="font-size:12px" title="With weights set, only items in a weighted category count. Choose a category to count it.">doesn\'t count</div>' : ''}</td><td>${isCalc(it) ? `<span title="${it.counts ? 'Counts toward the course grade' : 'Shown only; doesn\'t count'}">ƒ Formula${it.counts ? '' : ' <span class="dim">(shown)</span>'}</span>` : it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
       <td class="r">${st.n}/${st.total}${st.mean != null ? ' · ' + fmtPct(st.mean) : ''}</td>
       <td>${isCalc(it) && !it.export ? '<span class="dim">not exported</span>' : it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
       <td class="r"><button class="btn small" data-act="edit">Edit</button></td></tr>`;
@@ -2202,8 +2202,8 @@ function renderSetup() {
   v.innerHTML = `<div class="cards stack">
    ${courseCardHTML(c)}
    <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn" data-act="addfx" title="A column calculated from other items, e.g. the best of an exam and its retest">ƒ Add formula column</button><button class="btn primary" data-act="add">＋ Add item</button></div>
-     <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in.</p>
-     ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts('', NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
+     <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in. Comments and shown-only formula columns can have <b>No category</b>; a points item without one doesn't count once weights are set.</p>
+     ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts(null, NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
      ${c.items.length ? `<div class="tblwrap" id="itemsWrap"><table class="list"><thead><tr><th><input type="checkbox" data-iselall ${S.itemSel.size && S.itemSel.size === c.items.length ? 'checked' : ''} aria-label="Select all items" title="Select all"></th><th class="r">Order</th><th>Name</th><th>Category</th><th>Type</th><th class="r">Out of</th><th class="r">Graded · avg</th><th>Brightspace</th><th></th></tr></thead><tbody>${itemsRows}</tbody></table></div>` : '<div class="drop">No grade items yet. Add one, or import a Brightspace CSV.</div>'}
    </div>
    <div class="card"><div class="row"><h2>Students</h2><span class="muted">${act}${dropped ? ' + ' + dropped + ' dropped' : ''}</span><div class="grow"></div><button class="btn" data-act="drops" ${c.students.length ? '' : 'disabled'}>Check for drops…</button><button class="btn primary" data-act="sadd">＋ Add student</button></div>
@@ -2377,19 +2377,23 @@ $('#v-setup').addEventListener('pointerdown', e => {
 });
 
 /* ---- item categories ---- */
+/* An item may have no category (cat ''): fine for comments and display-only formulas; a points item without one doesn't count once weights are set. */
+const NOCAT = '__nocat__', catLabel = k => k || 'No category';
+const noCatWarn = (c, it) => it.type === 'num' && !isCalc(it) && !it.cat && weighted(c).length > 0;
 const catNames = c => [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat).filter(Boolean)])];
 /* A retest always sits in its original's category. */
 function followRetests(c) { for (const it of c.items) { const o = retestOrig(c, it); if (o) it.cat = o.cat; } }
 /* Put items in a category (a new name creates it); their retests follow. Offers Undo. */
 function setItemsCat(c, ids, cat) {
-  cat = String(cat || '').trim(); if (!cat) return;
+  cat = cat === NOCAT ? '' : String(cat || '').trim(); if (cat === '' && ids.length && !ids.some(id => itemById(c, id))) return;
   const before = new Map(c.items.map(x => [x.id, x.cat])), want = new Set(ids);
   for (const it of c.items) if (want.has(it.id) && !retestOrig(c, it)) it.cat = cat;
   followRetests(c);
   const n = c.items.filter(x => x.cat !== before.get(x.id)).length;
-  if (!n) { renderSetupKeep(); toast(`Already in ${cat}`); return; }
+  if (!n) { renderSetupKeep(); toast(cat ? `Already in ${cat}` : 'Already without a category'); return; }
   syncCats(c); courseChanged(); if (cls() === c) renderSetupKeep();
-  toast(`${plural(n, 'item')} moved to ${cat}`, {action: {label: 'Undo', fn: () => {
+  const lost = c.items.filter(x => want.has(x.id) && noCatWarn(c, x)).length;
+  toast(`${plural(n, 'item')} ${cat ? `moved to ${cat}` : 'now without a category'}${lost ? `. ${plural(lost, 'points item')} won't count toward the course grade without a category` : ''}`, {warn: !!lost, action: {label: 'Undo', fn: () => {
     for (const it of c.items) if (before.has(it.id)) it.cat = before.get(it.id);
     syncCats(c); courseChanged(); if (cls() === c) renderSetupKeep(); toast('Category change undone');
   }}});
@@ -2453,7 +2457,7 @@ function itemDialog(id) {
   const body = `
    <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(it ? it.name : '')}" placeholder="e.g. Exam 1, Quiz 3, Worksheet C1"></label>
    <div class="two">
-    <label class="field"><span>Category</span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic from the name"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></label>
+    <div class="field"><span style="display:flex;justify-content:space-between;align-items:center">Category <label class="dim" style="font-size:12px;display:flex;gap:4px;align-items:center" title="Comments don't need one. A points item without a category doesn't count toward the course grade once weights are set."><input type="checkbox" id="f-nocat" ${it && !it.cat ? 'checked' : ''}> No category</label></span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic from the name"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></div>
     <label class="field" id="f-maxw"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.max ?? 100) : 100)}"></label>
    </div>
    <div class="field"><span>Type</span><div class="seg"><label><input type="radio" name="f-type" value="num" ${!it || it.type === 'num' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Points</label><label><input type="radio" name="f-type" value="text" ${it && it.type === 'text' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Comment (text)</label></div>${hasGrades ? '<div class="dim" style="font-size:12px">The type can\'t change once the item has grades.</div>' : ''}</div>
@@ -2470,27 +2474,33 @@ function itemDialog(id) {
         const type = $('input[name=f-type]:checked', d).value;
         const max = +$('#f-max', d).value;
         if (type === 'num' && !(max > 0)) { toast('“Out of” must be more than 0', {warn: true}); return false; }
-        let catIn = $('#f-cat', d).value.trim();
+        let catIn = $('#f-cat', d).value.trim(); const noCat = $('#f-nocat', d).checked;
         const rt = type === 'num' && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
         if (rtOrig) catIn = rtOrig.cat;
+        const catOf = n => rtOrig ? rtOrig.cat : noCat ? '' : catIn || autoCat(n);
         if (rt && !it && $('#f-series', d)?.checked) { toast('A numbered series can\'t be a retest. Add the retest on its own.', {warn: true}); return false; }
         if (it) {
           if (c.items.some(x => x !== it && normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
           if (it.name !== name) renameRefs(c, it.name, name);
-          it.name = name; it.cat = catIn || autoCat(name); if (!hasGrades) it.type = type; if (it.type === 'num') it.max = max;
+          it.name = name; it.cat = catOf(name); if (!hasGrades) it.type = type; if (it.type === 'num') it.max = max;
           if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
         } else {
           const series = $('#f-series', d)?.checked; const to = Math.min(60, Math.max(2, +$('#f-to', d).value || 2));
           const names = series ? Array.from({length: to}, (_, i) => `${name} ${i + 1}`) : [name];
           const dup = names.find(n => c.items.some(x => normN(x.name) === normN(n)));
           if (dup) { toast(`There's already an item named “${dup}”`, {warn: true}); return false; }
-          for (const n of names) c.items.push({id: uid(), name: n, cat: catIn || autoCat(n), type, max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
+          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
+        if (!rtOrig && noCat && type === 'num' && weighted(c).length) toast(`${name} has no category, so it won't count toward the course grade. Choose a category to count it.`, {warn: true});
         followRetests(c); syncCats(c); courseChanged(); renderView();
       }}],
     onOpen: d => {
-      const sync = () => { const num = $('input[name=f-type]:checked', d).value === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none'; };
+      // a new comment item starts with no category (until the box is changed by hand)
+      const nc = $('#f-nocat', d), fc = $('#f-cat', d); let ncTouched = !!it;
+      nc.addEventListener('change', () => { ncTouched = true; fc.disabled = nc.checked; });
+      const sync = () => { const num = $('input[name=f-type]:checked', d).value === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none';
+        if (!ncTouched) nc.checked = !num; fc.disabled = nc.checked; };
       $$('input[name=f-type]', d).forEach(r => r.addEventListener('change', sync)); sync();
       // "Exam 1 Retest", "Exam 1 retake", "Exam 1 (make-up)" → suggest Exam 1 until a choice is made by hand
       const rtSel = $('#f-rt', d); let rtTouched = !!(it && it.retestOf);
@@ -2515,7 +2525,7 @@ function formulaDialog(id) {
   const body = `
    <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(it ? it.name : '')}" placeholder="e.g. Best Exam 1, Lab total, Exam average"></label>
    <div class="two">
-    <label class="field"><span>Category</span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></label>
+    <div class="field"><span style="display:flex;justify-content:space-between;align-items:center">Category <label class="dim" style="font-size:12px;display:flex;gap:4px;align-items:center" title="A column that's only shown doesn't need one; a column that counts does."><input type="checkbox" id="f-nocat" ${!it || !it.cat ? 'checked' : ''}> No category</label></span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></div>
     <label class="field"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.type === 'num' ? it.max : '') : 100)}" placeholder="blank = text result"></label>
    </div>
    <label class="field"><span>Formula</span><textarea id="f-fx" spellcheck="false" style="min-height:70px;font:13px ui-monospace,Menlo,Consolas,monospace" placeholder="e.g. max([Exam 1], [Exam 1 Retest])">${esc(it ? it.formula : '')}</textarea></label>
@@ -2564,7 +2574,8 @@ function formulaDialog(id) {
         const maxIn = $('#f-max', d).value.trim(); if (maxIn && !(+maxIn > 0)) { toast('“Out of” must be more than 0, or blank for a text result', {warn: true}); return false; }
         const {st, tmp} = draft(d), refs = [...st.f.get(tmp.id).refs].map(r => itemById(c, r)).filter(Boolean);
         const counts = !!maxIn && $('#f-counts', d).checked;
-        let cat = $('#f-cat', d).value.trim() || (counts && refs[0] ? refs[0].cat : autoCat(name));
+        const noCat = !counts && $('#f-nocat', d).checked;
+        let cat = noCat ? '' : $('#f-cat', d).value.trim() || (refs[0] && refs[0].cat) || autoCat(name);
         const fields = {name, cat, type: maxIn ? 'num' : 'text', max: maxIn ? +maxIn : null, formula: $('#f-fx', d).value.trim(), counts, export: !!maxIn && $('#f-exp', d).checked, retestOf: null};
         if (it) { if (it.name !== name) renameRefs(c, it.name, name); Object.assign(it, fields); toast(`Saved ${name}`); }
         else { c.items.push({id: uid(), ...fields, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()}); toast(`Added ${name}`); }
@@ -2578,7 +2589,9 @@ function formulaDialog(id) {
       $('#f-ins', d).addEventListener('change', e => { if (e.target.value) ins(e.target.value); e.target.value = ''; });
       d.addEventListener('click', e => { const b = e.target.closest('[data-fxi]'); if (b) ins(b.dataset.fxi + ')'); });
       for (const s of ['#f-fx', '#f-max', '#f-name']) $(s, d).addEventListener('input', run);
-      $('#f-counts', d).addEventListener('change', run);
+      // counting needs a category; showing doesn't
+      const nc = $('#f-nocat', d), fc = $('#f-cat', d), syncCat = () => { const cn = $('#f-counts', d).checked; if (cn) nc.checked = false; nc.disabled = cn; fc.disabled = nc.checked; };
+      nc.addEventListener('change', syncCat); $('#f-counts', d).addEventListener('change', () => { syncCat(); run(); }); syncCat();
       run(); (it ? fx : $('#f-name', d)).focus();
     }});
 }
@@ -3368,7 +3381,7 @@ function applyImport(quick = false) {
   for (const p of I.items) {
     if (!p.include) continue;
     let it = p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    if (!it) { it = {id: uid(), name: impNewName(p), cat: p.col.type === 'num' ? impNewCat(p) : autoCat(impNewName(p)), type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
+    if (!it) { it = {id: uid(), name: impNewName(p), cat: p.col.type === 'num' ? impNewCat(p) : '', type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
     if (p.col.bs) { it.bsHeader = p.col.header; it.bsName = p.col.base; }
     iidFor.set(p.col.i, it.id);
   }
@@ -3545,7 +3558,7 @@ function renderExportCard(c, inDialog = false) {
     const x = info.get(it.id);
     const status = x.status === 'never' ? `<span class="tag new">not exported yet</span>` : x.status === 'changed' ? `<span class="tag chg">${plural(x.n, 'change')} since last export</span>` : `<span class="tag okk">up to date</span>`;
     return `<tr><td><input type="checkbox" data-exp="${it.id}" ${S.expSel.has(it.id) ? 'checked' : ''} aria-label="Export ${esc(it.name)}"></td><td><b>${esc(it.name)}</b>${it.bsHeader ? '' : ' <span class="tag new" title="Brightspace will create this item on import">new in Brightspace</span>'}</td>
-      <td>${esc(it.cat)}</td><td class="r">${x.st.n}/${x.st.total}</td><td>${status}</td><td class="muted" style="white-space:nowrap">${x.ed ? esc(fmtDate(x.ed)) : '—'}</td><td class="muted" style="white-space:nowrap">${it.exportedAt ? esc(fmtDate(it.exportedAt)) : '—'}</td></tr>`;
+      <td${it.cat ? '' : ' class="dim"'}>${esc(catLabel(it.cat))}</td><td class="r">${x.st.n}/${x.st.total}</td><td>${status}</td><td class="muted" style="white-space:nowrap">${x.ed ? esc(fmtDate(x.ed)) : '—'}</td><td class="muted" style="white-space:nowrap">${it.exportedAt ? esc(fmtDate(it.exportedAt)) : '—'}</td></tr>`;
   }).join('');
   const sel = EI.filter(it => S.expSel.has(it.id));
   const hiddenSel = sel.filter(it => !list.includes(it)).length;
@@ -3557,7 +3570,7 @@ function renderExportCard(c, inDialog = false) {
   return `<div ${inDialog ? '' : 'class="card full" id="expCard"'} data-exproot><div class="row">${inDialog ? `<span class="muted">${CMD}B opens this from any tab</span>` : '<h2 style="margin:0">Export for Brightspace</h2>'}</div><p class="sub" style="margin-top:6px">Download a CSV for Brightspace's Grades → Import. Items with changes since their last export are checked for you. The file lists items in the class's column order, whatever the sort here.</p>
     <div class="filters" style="margin-bottom:8px">
       <div class="search"><input id="expQ" type="search" placeholder="Find items (comma = or)" value="${esc(X.q)}" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
-      ${cats.length > 1 ? `<div class="chips"><button class="chip ${X.cats.length ? '' : 'on'}" data-excat="">All categories</button>${cats.map(k => `<button class="chip ${X.cats.includes(k) ? 'on' : ''}" data-excat="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
+      ${cats.length > 1 ? `<div class="chips"><button class="chip ${X.cats.length ? '' : 'on'}" data-excat="">All categories</button>${cats.map(k => `<button class="chip ${X.cats.includes(k) ? 'on' : ''}" data-excat="${k ? esc(k) : NOCAT}">${esc(catLabel(k))}</button>`).join('')}</div>` : ''}
       <label class="ctl">Status <select id="expStatus">${Object.entries(EXP_STATUS).map(([k, l]) => `<option value="${k}" ${X.status === k ? 'selected' : ''}>${l} (${counts[k]})</option>`).join('')}</select></label>
       ${filtered ? '<button class="btn small ghost" data-exs="clearf">Clear filters</button>' : ''}
     </div>
@@ -3605,7 +3618,7 @@ function expClick(e) {
   const inDlg = !!e.target.closest('dialog');
   if (xs) { const X = expState(inDlg), k = xs.dataset.exsort, first = k === 'edited' || k === 'when' ? -1 : 1; if (X.sort.key !== k) X.sort = {key: k, dir: first}; else if (X.sort.dir === first) X.sort.dir = -first; else X.sort = expDefSort(inDlg); save(); refreshExport(); return true; }
   const xc = e.target.closest('[data-excat]');
-  if (xc) { const X = expState(inDlg), k = xc.dataset.excat; if (!k) X.cats = []; else X.cats = X.cats.includes(k) ? X.cats.filter(x => x !== k) : [...X.cats, k]; save(); refreshExport(); return true; }
+  if (xc) { const X = expState(inDlg), raw = xc.dataset.excat, k = raw === NOCAT ? '' : raw; if (raw === '') X.cats = []; else X.cats = X.cats.includes(k) ? X.cats.filter(x => x !== k) : [...X.cats, k]; save(); refreshExport(); return true; }
   const b = e.target.closest('[data-exs]'); if (!b) return false;
   const a = b.dataset.exs, root = b.closest('[data-exproot]');
   if (a === 'openbs') return true;
