@@ -2997,7 +2997,10 @@ body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-ser
 .tp-title{font-size:1.75em;font-weight:400;line-height:1.25}
 .tp-who{font-size:1.1em;width:2.6in;line-height:1.5}
 .tp-warn{color:#c00;font-weight:400;font-size:1.1em;margin:0 0 .35em}
-.tp-msg{font-size:1.02em;margin:0 0 .5em;padding-left:1.1em}.tp-msg li{margin:.1em 0}
+.tp-msg{font-size:1.02em;margin:0 0 .5em;padding-left:1.1em}.tp-msg li{margin:.15em 0}
+.tp-h{font-size:1.15em;font-weight:600;margin:.3em 0 .2em}.tp-p{margin:0 0 .35em}
+.tp-st{border-collapse:collapse;margin:0 0 .5em}.tp-st th{font-weight:400;color:#555;text-align:right;padding:0 0 .15em .25in;border-bottom:.5pt solid #999}
+.tp-st td{text-align:right;padding:.1em 0 0 .25in}.tp-st td:first-child,.tp-st th:first-child{text-align:left;padding-left:0}
 .tp-intro{display:flex;justify-content:space-between;gap:.25in;align-items:flex-start}
 .tp-link{font-family:Menlo,Consolas,monospace;font-size:.88em;word-break:break-all}
 .tp-qr{width:.61in;height:.61in;flex:none}
@@ -3030,6 +3033,60 @@ function fitTracker(d) {
   }
 }
 /* One student's two pages (s null: a blank copy to hand out). */
+/* The tracker's message to the student, in plain words: where they stand against the passing rule (one row per requirement:
+   met so far, given so far, needed, still to go) and what they can do now, one step per kind of action (retest an exam that has
+   no credit or was missed; resubmit a worksheet with no credit; ask about turning in a missing worksheet late; raise the WeBWorK
+   average). A target is met once every part has credit; exams are retested with the sign-up link, worksheets are not. alert:
+   a red line when they're at risk. Not the same text as {why}, which is written for the instructor. */
+function trackerMsg(c, s, CG) {
+  const r = s ? CG.res.get(s.id) : null, x = r?.lt; if (!x) return null;
+  const G = c.grading, L = G.lt, P = G.pass, Rp = L.rules[P], giv = CG.giv, core = ltCoreGroup(c), an = /^[AEF]/.test(P) ? 'an' : 'a';
+  const andList = a => a.length < 2 ? a.join('') : a.length === 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
+  const out = {alert: '', intro: '', rows: [], steps: [], ok: '', P};
+  if (Rp && !ltRuleEmpty(c, P)) {
+    const req = [];
+    for (const g of L.groups) {
+      const n = +Rp.min[g] || 0, k = x.cnt[g]; if (!(n > 0) || !k?.total) continue;
+      req.push(`${n === k.total ? 'all ' : ''}${n} ${g}${req.length ? '' : ' learning targets'}`);
+      out.rows.push({label: g, met: String(k.met), given: String(k.offered), need: String(n), left: k.met >= n ? '' : `${n - k.met} more`});
+    }
+    if (+Rp.combo > 0 && x.combo.length) {
+      const met = x.combo.reduce((a, g) => a + x.cnt[g].met, 0), off = x.combo.reduce((a, g) => a + x.cnt[g].offered, 0);
+      req.push(`${+Rp.combo} from ${andList(x.combo)} together`);
+      out.rows.push({label: x.combo.join(' + '), met: String(met), given: String(off), need: String(+Rp.combo), left: met >= +Rp.combo ? '' : `${+Rp.combo - met} more`});
+    }
+    if (L.ww && +Rp.ww > 0) {
+      req.push(`${/^[aeiou]/i.test(wwName(c)) ? 'an' : 'a'} ${wwName(c)} average of at least ${+Rp.ww}%`);
+      out.rows.push({label: wwName(c), met: x.ww == null ? '—' : fmtPct(x.ww), given: '', need: `${+Rp.ww}%`, left: x.ww == null || x.ww >= +Rp.ww ? '' : `${r1(+Rp.ww - x.ww)} points`});
+    }
+    if (req.length) out.intro = `To pass with ${an} ${P}, you need ${andList(req)}.`;
+  }
+  // what to do, from the parts of each given target that isn't met (Core first)
+  const code = t => t.code + (core && t.group === core ? '*' : ''), exNo = [], exMiss = [], wsNo = [], wsLate = [];
+  const unmet = L.groups.flatMap(g => x.cnt[g].unmet).sort((a, b) => (b.group === core) - (a.group === core));
+  for (const t of unmet) for (const it of t.items) {
+    const v = getG(c, s.id, it.id), ws = it.part === 'worksheet';
+    if (v === '0') (ws ? wsNo : exNo).push(code(t)); else if (v === '' && giv.has(it.id)) (ws ? wsLate : exMiss).push(code(t));
+  }
+  const uniq = a => [...new Set(a)];
+  if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '. ' + (L.handout.link ? 'Use the link or QR code below.' : 'Ask your instructor how to sign up.')});
+  if (wsNo.length) out.steps.push({lead: 'Resubmit these worksheets for credit:', text: uniq(wsNo).join(', ') + '. An exam retest doesn\'t give worksheet credit.'});
+  if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + '. Ask your instructor whether you may turn them in late.'});
+  const need = +Rp?.ww || 0, m = +G.risk.margin || 0;
+  if (L.ww && need > 0 && x.ww != null) {
+    if (x.ww < need) out.steps.push({lead: `${wwName(c)}:`, text: `your average is ${fmtPct(x.ww)}, and ${an} ${P} needs at least ${need}%. Keep up with the remaining assignments, and redo problems you missed while they're still open.`});
+    else if (x.ww < need + m) out.steps.push({lead: `${wwName(c)}:`, text: `your average is ${fmtPct(x.ww)}, just above the ${need}% ${an} ${P} needs. Keep up with the remaining assignments.`});
+  }
+  // other missing work that isn't a learning-target part or the WeBWorK average
+  const ltIds = new Set(ltTargets(c).flatMap(t => t.items.map(it => it.id))), wwSrc = L.ww || '';
+  const other = r.missing.filter(it => !ltIds.has(it.id) && wwSrc !== 'item:' + it.id && !(wwSrc.startsWith('cat:') && it.cat === wwSrc.slice(4)));
+  if (other.length) out.steps.push({lead: 'Missing:', text: other.map(it => it.name).join(', ') + '.'});
+  if (r.status === 'risk') out.alert = `Right now you're not on track to pass with ${an} ${P}. The steps below can change that.`;
+  const nx = x.letter && x.letter !== 'F' && LETTERS.indexOf(x.letter) <= LETTERS.indexOf(P) ? ltNextTxt(c, r) : '';
+  if (nx) out.steps.push({lead: 'Aiming higher:', text: nx.replace(/^For (an?) (\S+): /, 'for $1 $2 you need ') + '.'});
+  if (!out.steps.length) out.ok = unmet.length ? '' : 'You\'re on track: you\'ve met every learning target given so far.';
+  return out;
+}
 function trackerHTML(c, s, CG) {
   const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
   const mark = (it) => s ? getG(c, s.id, it.id) === '1' : false;
@@ -3040,14 +3097,15 @@ function trackerHTML(c, s, CG) {
   // first guess at the split (fitTracker corrects it in the print window): about 34 lines on page 1
   const weight = h => 2 + (h.match(/<tr>/g) || []).length + Math.floor(h.replace(/<[^>]+>/g, '').length / 105);
   let used = 0, cut = fams.length; for (let i = 0; i < fams.length; i++) { used += weight(fams[i]); if (used > 34 && i > 0) { cut = i; break; } }
-  // the message: why they're at risk, need a retest or are on Watch ({why}); the average's own warning is shown in red instead
-  const P = c.grading.pass, need = +L.rules[P]?.ww || 0, low = !!(x && L.ww && need > 0 && x.ww != null && x.ww < need);
-  const why = r ? whyLines(r).filter(t => !(low && t.startsWith(wwName(c) + ' ') && t.includes(' below the '))) : [];
+  // the message to the student: where they stand, then what they can do now
+  const M = trackerMsg(c, s, CG);
+  const msgH = !M ? '' : `${M.alert ? `<div class="tp-warn">${esc(M.alert)}</div>` : ''}
+    ${M.intro || M.rows.length ? `<div class="tp-h">Where you stand</div>${M.intro ? `<p class="tp-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="tp-st"><thead><tr><th></th><th>Met so far</th><th>Given so far</th><th>Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th>Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td>${esc(w.met)}</td><td>${esc(w.given)}</td><td>${esc(w.need)}</td><td>${w.left ? esc(w.left) : '✓'}</td></tr>`).join('')}</tbody></table>` : ''}` : ''}
+    ${M.steps.length ? `<div class="tp-h">What you can do now</div><ul class="tp-msg">${M.steps.map(st => `<li><b class="sans">${esc(st.lead)}</b> ${esc(st.text)}</li>`).join('')}</ul>` : M.ok ? `<p class="tp-p">${esc(M.ok)}</p>` : ''}`;
   const name = s ? plainName(s) : '', date = new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'});
   const page1 = `<section class="tp p1"><div class="tp-run"><span></span><span>Page 1 of 2</span></div>
     <div class="tp-head"><div class="tp-title">${esc(title)}${H.term ? '<br>' + esc(H.term) : ''}</div><div class="tp-who">${esc(name)}${s?.email ? '<br>' + esc(s.email) : ''}</div></div>
-    ${low ? `<div class="tp-warn">Warning: your ${esc(wwName(c))} grade is currently too low to pass the course with a grade of ${esc(P)}.</div>` : ''}
-    ${why.length ? `<ul class="tp-msg">${why.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    ${msgH}
     <div class="tp-intro"><div>${s ? `Last updated: ${esc(date)}` : ''}${H.link ? `${s ? '<br><br>' : ''}To sign up to retest on learning targets, use this link or QR code:<br><span class="tp-link">${esc(H.link)}</span>` : ''}</div>${H.link ? qrSVG(H.link, 'tp-qr') : ''}</div>
     <p class="tp-legend">A ${tpCirc(true)} mark shows you've shown proficiency on a worksheet. A ${tpBox(true)} mark shows you've shown proficiency on an exam.${core ? ` Learning targets marked with an asterisk <b class="sans">*</b> are ${esc(core)} learning targets.` : ''} See the syllabus for more details.</p>
     <div class="tp-fams">${fams.slice(0, cut).join('')}</div></section>`;
@@ -3098,15 +3156,40 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   pdfLines(P1, left, X0, y, tlh);
   who.forEach((t, i) => P1.text(X0 + W - boxW, y + (start + i) * tlh + tlh * 0.78, t, F.plain, fitSz(t)));
   y += Math.max(left.length, start + who.length) * tlh + z(10);
-  // the red warning and the {why} reasons
-  const P = c.grading.pass, need = +L.rules[P]?.ww || 0, low = !!(x && L.ww && need > 0 && x.ww != null && x.ww < need);
-  if (low) y += pdfLines(P1, pdfWrap([{t: `Warning: your ${wwName(c)} grade is currently too low to pass the course with a grade of ${P}.`, f: F.ui, s: z(11.5), color: '0.8 0 0'}], W), X0, y, z(14.5)) + z(5);
-  for (const t of r ? whyLines(r).filter(t => !(low && t.startsWith(wwName(c) + ' ') && t.includes(' below the '))).map(t => t.replace(/ ✗/g, ': no credit')) : []) {
-    // the bullet sits a fixed small gap before the text, whatever the font's bullet width
-    const ind = z(11); P1.text(X0 + ind - z(4.5) - pdfWidth('•', F.plain, z(10.5)), y + z(10.5), '•', F.plain, z(10.5));
-    y += pdfLines(P1, pdfWrap([{t, f: F.plain, s: z(10.5)}], W - ind), X0 + ind, y, z(13.5)) + z(2);
+  // the message to the student: an alert, Where you stand (the rule and a small table), What you can do now (bold leads)
+  const M = trackerMsg(c, s, CG), hs = z(12), ts = z(10.5), tl2 = z(13.5);
+  const head = t => { y += pdfLines(P1, pdfWrap([{t, f: F.code, s: hs}], W), X0, y, z(15)) + z(2); };
+  if (M) {
+    if (M.alert) y += pdfLines(P1, pdfWrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
+    if (M.intro || M.rows.length) {
+      head('Where you stand');
+      if (M.intro) y += pdfLines(P1, pdfWrap([{t: M.intro, f: F.plain, s: ts}], W), X0, y, tl2) + z(4);
+      if (M.rows.length) {
+        // right-aligned number columns after the labels; a thin rule under the header; ✓ when a requirement is met
+        const hdr = ['Met so far', 'Given so far', `Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${M.P}`, 'Still to go'], cs = z(9.5), gap = z(18);
+        const labW = Math.max(...M.rows.map(w => pdfWidth(w.label, F.plain, ts))), colW = hdr.map((h, i) => Math.max(pdfWidth(h, F.plain, cs), ...M.rows.map(w => pdfWidth([w.met, w.given, w.need, w.left || 'x'][i], F.plain, ts))));
+        let cx = X0 + labW; const right = colW.map(w => (cx += gap + w));
+        hdr.forEach((h, i) => P1.text(right[i] - pdfWidth(h, F.plain, cs), y + z(9.5), h, F.plain, cs, '0.35 0.35 0.35'));
+        y += z(12.5); P1.line(X0, y, right[3], y, 0.5); y += z(1);
+        for (const w of M.rows) {
+          P1.text(X0, y + z(10.5), w.label, F.plain, ts);
+          [w.met, w.given, w.need].forEach((t, i) => P1.text(right[i] - pdfWidth(t, F.plain, ts), y + z(10.5), t, F.plain, ts));
+          if (w.left) P1.text(right[3] - pdfWidth(w.left, F.plain, ts), y + z(10.5), w.left, F.plain, ts); else P1.check(right[3] - z(11), y + z(1), z(11));
+          y += tl2;
+        }
+        y += z(6);
+      }
+    }
+    if (M.steps.length) {
+      head('What you can do now');
+      for (const st of M.steps) {
+        // the bullet sits a fixed small gap before the text, whatever the font's bullet width
+        const ind = z(11); P1.text(X0 + ind - z(4.5) - pdfWidth('•', F.plain, ts), y + ts, '•', F.plain, ts);
+        y += pdfLines(P1, pdfWrap([{t: st.lead + ' ', f: F.code, s: ts}, {t: st.text, f: F.plain, s: ts}], W - ind), X0 + ind, y, tl2) + z(3);
+      }
+      y += z(5);
+    } else if (M.ok) y += pdfLines(P1, pdfWrap([{t: M.ok, f: F.plain, s: ts}], W), X0, y, tl2) + z(8);
   }
-  if (r && whyLines(r).length) y += z(6);
   // last updated, the sign-up link and its QR code
   const qs = z(44), lw = W - qs - z(16); let yl = y;
   if (s) yl += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], lw), X0, yl, lh) + (H.link ? z(8) : 0);
