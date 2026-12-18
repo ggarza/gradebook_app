@@ -1539,7 +1539,7 @@ $('#colsMenu').addEventListener('change', e => {
   colsChanged();
 });
 function colsChanged() { save(); renderFilterUI(); renderGrid(); paintActive(false); renderColsMenu(); }
-$('#colsMenu').addEventListener('input', e => { if (e.target.id === 'colsQ') filterMenu(m, '#colsQ'); });
+$('#colsMenu').addEventListener('input', e => { if (e.target.id === 'colsQ') filterMenu($('#colsMenu'), '#colsQ'); });
 $('#colsMenu').addEventListener('click', e => {
   const b = e.target.closest('[data-cols]'); if (!b) return; e.stopPropagation();   // the menu re-renders, so the outside-click check would close it
   const c = cls(), u = cui();
