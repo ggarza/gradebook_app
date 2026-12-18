@@ -231,6 +231,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .dist{display:flex;align-items:flex-end;gap:6px;height:64px}
 .dist div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;font-size:11.5px;color:var(--muted);height:100%;min-width:28px}
 .dist i{display:block;width:22px;background:var(--accent2);border-radius:4px 4px 0 0;min-height:2px}
+.dist-m{display:flex;gap:6px;margin-top:2px}.dist-m span{min-width:28px;text-align:center;font-size:11px;font-weight:600;color:var(--amber)}
 .emailgrid{display:grid;grid-template-columns:minmax(360px,1fr) minmax(420px,1.25fr);gap:16px;align-items:start;max-width:1600px}
 @media (max-width:1050px){.emailgrid{grid-template-columns:1fr}}
 textarea{width:100%;min-height:230px;resize:vertical;line-height:1.45}
@@ -2173,27 +2174,143 @@ function statsItem(c, u) {
 }
 function statsStep(d) {
   const c = cls(), u = cui(); if (!c || !u || !c.items.length) return;
+  if (ltStatsOn(c)) { const L = ltStatsKey(c, u), i = L.keys.indexOf(u.stats.lt), j = Math.max(0, Math.min(L.keys.length - 1, i + d)); if (j !== i) { u.stats.lt = L.keys[j]; save(); renderStats(); } return; }
   const i = c.items.indexOf(statsItem(c, u)), j = Math.max(0, Math.min(c.items.length - 1, i + d));
   if (j === i) return; u.stats.iid = c.items[j].id; save(); renderStats();
 }
 /* Statistics: every learning target at a glance (credit on each part, met, partly), the current item's target marked. Click a row to look at its first part. */
-function ltStatsHTML(c, act, cur) {
+function ltStatsHTML(c, act, cur, selKey) {
   const T = ltTargets(c); if (!T.length) return '';
   const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
   const cnt = (t, f) => act.filter(s => f(ltState(c, s.id, t))).length;
   const part = it => { const n = act.filter(s => getG(c, s.id, it.id) === '1').length, z = act.filter(s => getG(c, s.id, it.id) === '0').length; return `<span title="${esc(it.name)}: ${n} credit, ${z} no credit">${esc(ltPartLabel(it))} <b class="ok">${n}</b>${z ? `<span class="bad"> ✗${z}</span>` : ''}</span>`; };
-  return `<div class="card"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')} · ${plural(act.length, 'student')}</span></div>
+  return `<div class="card"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')} · ${plural(act.length, 'student')}${selKey !== undefined ? ' · click a target for its students' : ''}</span></div>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Target</th><th>Credit on each part</th><th class="r">Met</th><th class="r">Partly</th><th class="r" title="Has a mark on at least one part">Attempted</th><th style="width:30%"></th></tr></thead><tbody>
     ${groups.map(g => `<tr class="cat"><td colspan="6"><b>${esc(g || 'No group')}</b></td></tr>` + T.filter(t => t.group === g).map(t => { const met = cnt(t, x => x === 'met'), pt = cnt(t, x => x === 'part'), at = act.filter(s => t.items.some(it => getG(c, s.id, it.id) !== '')).length;
-      return `<tr class="click${t.items.includes(cur) ? ' sel' : ''}" data-stit="${t.items[0].id}" title="Look at ${esc(t.items[0].name)}"><td><b>${esc(t.code)}</b>${t.name ? ` <span class="dim">${esc(t.name)}</span>` : ''}</td><td>${t.items.map(part).join(' · ')}</td><td class="r">${met}</td><td class="r ${pt ? 'warn' : ''}">${pt || ''}</td><td class="r">${at}</td>
+      const k = 't:' + ltKey(t.code), on = selKey !== undefined ? selKey === k : t.items.includes(cur);
+      return `<tr class="click${on ? ' sel' : ''}" ${selKey !== undefined ? `data-stsel="${esc(k)}" title="Look at ${esc(t.code)} below"` : `data-stit="${t.items[0].id}" title="Look at ${esc(t.items[0].name)}"`}><td><b>${esc(t.code)}</b>${t.name ? ` <span class="dim">${esc(t.name)}</span>` : ''}</td><td>${t.items.map(part).join(' · ')}</td><td class="r">${met}</td><td class="r ${pt ? 'warn' : ''}">${pt || ''}</td><td class="r">${at}</td>
         <td><div class="ltbar">${[[met, 'var(--green)'], [pt, 'var(--amber)'], [act.length - met - pt, 'var(--line2)']].filter(x => x[0] > 0).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div></td></tr>`; }).join('')).join('')}
     </tbody></table></div></div>`;
+}
+/* ---- learning-target classes ---- */
+/* A class graded by learning targets gets its own page: course progress, every target, one target (or another item) in detail, retest planning. */
+const ltStatsOn = c => isLT(c) && ltTargets(c).length > 0;
+/* The picker there: each target by group, then the other items (target formulas left out). Keys: 't:<target>' or an item id. */
+function ltStatsList(c) {
+  const T = ltTargets(c), parts = new Set(T.flatMap(t => t.items.map(i => i.id)));
+  const tg = [...c.grading.lt.groups, ''].map(g => ({g, ts: T.filter(t => t.group === g)})).filter(x => x.ts.length);
+  const other = c.items.filter(it => !parts.has(it.id) && !ltFxOf(c, it));
+  return {tg, other, keys: [...tg.flatMap(x => x.ts.map(t => 't:' + ltKey(t.code))), ...other.map(i => i.id)]};
+}
+function ltStatsKey(c, u) { const L = ltStatsList(c); if (!L.keys.includes(u.stats.lt)) u.stats.lt = L.keys[0] || null; return L; }
+const ltByKey = (c, k) => k && k.startsWith('t:') ? ltTargets(c).find(t => 't:' + ltKey(t.code) === k) : null;
+const anA = l => /^[AEF]/.test(l) ? 'an ' + l : 'a ' + l;
+function ltStatsPick(c, L, sel) {
+  const i = L.keys.indexOf(sel);
+  return `<button class="btn small" data-st="prev" ${i > 0 ? '' : 'disabled'} title="Previous (←)">‹</button><select id="stItem" title="The target or item to look at (← → step through)">${L.tg.map(x => `<optgroup label="${esc(x.g || 'No group')}">${x.ts.map(t => `<option value="t:${esc(ltKey(t.code))}" ${sel === 't:' + ltKey(t.code) ? 'selected' : ''}>${esc(ltTitle(t))}</option>`).join('')}</optgroup>`).join('')}${L.other.length ? `<optgroup label="Other items">${L.other.map(it => `<option value="${it.id}" ${sel === it.id ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</optgroup>` : ''}</select><button class="btn small" data-st="next" ${i < L.keys.length - 1 ? '' : 'disabled'} title="Next (→)">›</button>`;
+}
+const namesTip = (xs, w) => xs.length ? ` title="${esc(w)}: ${esc(xs.map(x => plainName(x.s || x)).join(', '))}"` : '';
+/* Course progress: letters, who is one step from the next letter, targets met in each group (letter minimums marked), the WeBWorK spread in rule bands. */
+function ltProgressHTML(c, act, CG) {
+  const L = c.grading.lt, T = ltTargets(c), rs = act.map(s => ({s, r: CG.res.get(s.id)})).filter(x => x.r?.lt);
+  const rules = LETTERS.filter(l => !ltRuleEmpty(c, l)), by = l => rs.filter(x => x.r.lt.letter === l), none = rs.filter(x => !x.r.lt.letter);
+  const letters = `<div class="stats">${[...LETTERS, 'F'].map(l => `<div class="stat"${namesTip(by(l), l)}><span>${l}</span><b${l === 'F' && by(l).length ? ' class="bad"' : ''}>${by(l).length}</b></div>`).join('')}${none.length ? `<div class="stat"${namesTip(none, 'No grade yet')}><span>No grade yet</span><b>${none.length}</b><small>nothing given</small></div>` : ''}</div>`;
+  // one step from the next letter up: one more target, or only WeBWorK short
+  const near = new Map(rules.map(l => [l, {one: [], ww: []}]));
+  for (const x of rs) {
+    const cur = x.r.lt.letter; if (!cur) continue;
+    const above = cur === 'F' ? rules : rules.slice(0, Math.max(0, rules.indexOf(cur))), nl = above[above.length - 1]; if (!nl) continue;
+    const sh = x.r.lt.short[nl] || [], n = sh.filter(y => !y.ww).reduce((a, y) => a + y.need - y.have, 0), w = sh.some(y => y.ww);
+    if (n === 1 && !w) near.get(nl).one.push(x); else if (n === 0 && w) near.get(nl).ww.push(x);
+  }
+  const nearRows = rules.filter(l => near.get(l).one.length || near.get(l).ww.length).map(l => { const e = near.get(l), cell = xs => xs.length ? `<b>${xs.length}</b> <span class="muted">${esc(xs.map(x => plainName(x.s)).join(', '))}</span>` : '<span class="dim">—</span>';
+    return `<tr><td>For ${anA(l)}</td><td>${cell(e.one)}</td>${L.ww ? `<td>${cell(e.ww)}</td>` : ''}</tr>`; }).join('');
+  const nearH = nearRows ? `<h3>One step from the next letter</h3><div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Next letter</th><th>One more target</th>${L.ww ? `<th>Only ${esc(wwName(c))} short</th>` : ''}</tr></thead><tbody>${nearRows}</tbody></table></div>` : '';
+  // targets met in each group, with each letter's minimum under its bar
+  const blocks = L.groups.filter(g => T.some(t => t.group === g)).map(g => {
+    const total = T.filter(t => t.group === g).length, cnt = Array.from({length: total + 1}, () => []);
+    for (const x of rs) cnt[Math.min(total, x.r.lt.cnt[g]?.met || 0)].push(x);
+    const mx = Math.max(1, ...cnt.map(a => a.length)), marks = k => rules.filter(l => +L.rules[l].min[g] === k).join(' ');
+    return `<div><h3 style="margin-top:4px">${esc(g)} <span class="muted" style="font-weight:400">· targets met (of ${total})</span></h3><div class="dist">${cnt.map((a, k) => `<div${namesTip(a, `${k} met`)}><span>${a.length || ''}</span><i style="height:${Math.round(a.length / mx * 40)}px"></i><span>${k}</span></div>`).join('')}</div>
+      <div class="dist-m" title="The minimum each letter needs">${cnt.map((_, k) => `<span>${marks(k)}</span>`).join('')}</div></div>`;
+  });
+  // WeBWorK in the rules' bands
+  const mins = [...new Set(rules.map(l => +L.rules[l].ww).filter(n => n > 0))].sort((a, b) => a - b);
+  if (L.ww && mins.length) {
+    const bands = [{lo: -Infinity, hi: mins[0], lbl: `<${mins[0]}`, m: ''}, ...mins.map((m, i) => ({lo: m, hi: mins[i + 1] ?? Infinity, lbl: `${m}+`, m: rules.filter(l => +L.rules[l].ww === m).join(' ')}))];
+    for (const b of bands) b.xs = rs.filter(x => x.r.lt.ww != null && x.r.lt.ww >= b.lo && x.r.lt.ww < b.hi);
+    const nos = rs.filter(x => x.r.lt.ww == null), mx = Math.max(1, ...bands.map(b => b.xs.length));
+    blocks.push(`<div><h3 style="margin-top:4px">${esc(wwName(c))} <span class="muted" style="font-weight:400">· in the rules' bands${nos.length ? ` · ${nos.length} with no score` : ''}</span></h3><div class="dist">${bands.map(b => `<div${namesTip(b.xs, b.lbl + '%')}><span>${b.xs.length || ''}</span><i style="height:${Math.round(b.xs.length / mx * 40)}px"></i><span>${b.lbl}</span></div>`).join('')}</div>
+      <div class="dist-m" title="The letter whose minimum starts each band">${bands.map(b => `<span>${b.m}</span>`).join('')}</div></div>`);
+  }
+  return `<div class="card hero"><div class="row"><h2>Statistics</h2><span class="muted">course progress · ${plural(act.length, 'student')} · hover a number for names</span></div>${letters}${nearH}<div class="two" style="gap:14px 24px;margin-top:6px">${blocks.join('')}</div></div>`;
+}
+/* Retest planning: for each target given so far, the students who haven't met it, split by what's missing. Most exam ✗ first. */
+function ltRetestHTML(c, act, sel) {
+  const rows = ltTargets(c).map(t => {
+    if (!t.items.some(i => act.some(s => getG(c, s.id, i.id) !== ''))) return null;
+    const notMet = act.filter(s => { const st = ltState(c, s.id, t); return st && st !== 'met'; });
+    const given = items => items.filter(i => act.some(s => getG(c, s.id, i.id) !== ''));
+    const ex = given(t.items.filter(i => i.part === 'exam')), ws = given(t.items.filter(i => i.part !== 'exam'));
+    const f = (items, v) => items.length ? notMet.filter(s => items.some(i => getG(c, s.id, i.id) === v)) : null;
+    return {t, notMet, exX: f(ex, '0'), exB: f(ex, ''), wsX: f(ws, '0'), wsB: f(ws, '')};
+  }).filter(Boolean).sort((a, b) => (b.exX?.length || 0) - (a.exX?.length || 0) || b.notMet.length - a.notMet.length || natCmp(a.t.code, b.t.code));
+  if (!rows.length) return '';
+  const n = (xs, w, cl) => xs == null ? '<td class="r dim">—</td>' : `<td class="r ${xs.length && cl ? cl : ''}"${namesTip(xs, w)}>${xs.length || '<span class="dim">0</span>'}</td>`;
+  return `<div class="card"><div class="row"><h2>Retest planning</h2><span class="muted">targets given so far · students who haven't met each one · most exam ✗ first · hover a number for names</span></div>
+    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Target</th><th>Group</th><th class="r">Not met</th><th class="r" title="Took the exam, no credit: retest candidates">Exam ✗</th><th class="r">Exam not taken</th><th class="r">Worksheet ✗</th><th class="r">Worksheet not turned in</th></tr></thead><tbody>
+    ${rows.map(x => `<tr class="click${sel === 't:' + ltKey(x.t.code) ? ' sel' : ''}" data-stsel="t:${esc(ltKey(x.t.code))}" title="Look at ${esc(x.t.code)}"><td><b>${esc(x.t.code)}</b>${x.t.name ? ` <span class="dim">${esc(x.t.name)}</span>` : ''}</td><td class="muted">${esc(x.t.group || 'No group')}</td>${n(x.notMet, 'Not met', '')}${n(x.exX, 'Exam ✗', 'bad')}${n(x.exB, 'Exam not taken', 'warn')}${n(x.wsX, 'Worksheet ✗', 'bad')}${n(x.wsB, 'Worksheet not turned in', 'warn')}</tr>`).join('')}
+    </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">A dash: that part isn't given yet (or the target has none). Click a target to see its students.</p></div>`;
+}
+/* One target in detail: each part's mark, whether it's met, and emails for who hasn't met it or is missing the worksheet. */
+function ltTargetHTML(c, u, act, CG, t, L) {
+  const ws = t.items.filter(i => i.part !== 'exam'), hasWs = ws.length > 0;
+  const rows = act.map(s => { const v = t.items.map(i => getG(c, s.id, i.id)); return {s, r: CG.res.get(s.id), st: ltState(c, s.id, t), v, any: v.some(x => x !== '' && x !== 'EX')}; });
+  const met = rows.filter(r => r.st === 'met'), part = rows.filter(r => r.st === 'part'), no = rows.filter(r => r.st === 'none' && r.any), nt = rows.filter(r => r.st === 'none' && !r.any), exc = rows.filter(r => r.st === null);
+  const notMet = rows.filter(r => r.st && r.st !== 'met'), wsMiss = hasWs ? notMet.filter(r => ws.some(i => getG(c, r.s.id, i.id) === '')) : [];
+  const tile = (lbl, xs, sub, cl = '') => `<div class="stat ${cl}"${namesTip(xs, lbl)}><span>${lbl}</span><b>${xs.length}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const partLine = it => { const y = act.filter(s => getG(c, s.id, it.id) === '1').length, z = act.filter(s => getG(c, s.id, it.id) === '0').length, b = act.filter(s => getG(c, s.id, it.id) === '').length;
+    return `<div style="margin:4px 0"><b>${esc(ltPartLabel(it))}</b> <span class="ok">✓ ${y}</span> · <span class="bad">✗ ${z}</span> · <span class="dim">— ${b}</span><div class="ltbar" style="max-width:420px">${[[y, 'var(--green)'], [z, 'var(--red)'], [b, 'var(--line2)']].filter(x => x[0]).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div></div>`; };
+  u.stats.sort ||= {key: 'score', dir: 1};
+  const srt = u.stats.sort, ar = k => arrow1(srt, k), byName = sortCol(srt.key) === 'name';
+  const rank = r => r.st === 'met' ? 3 : r.st === 'part' ? 2 : r.st === 'none' ? (r.any ? 1 : 0) : 4;
+  const key = r => srt.key === 'course' ? (r.r?.pct ?? -1) : rank(r), hide = u.stats.hideBlank && nt.length;
+  const list = rows.filter(r => !hide || !nt.includes(r)).sort((a, b) => byName ? nameCmp(srt)(a.s, b.s) : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
+  const mk = v => v === '1' ? '<span class="ok">✓</span>' : v === '0' ? '<span class="bad">✗</span>' : v === 'EX' ? '<i>EX</i>' : '<span class="dim">—</span>';
+  const ST = r => r.st === 'met' ? '<span class="ok">met</span>' : r.st === 'part' ? '<span class="warn">partly</span>' : r.st === 'none' ? (r.any ? '<span class="bad">not met</span>' : '<span class="dim">not attempted</span>') : '<span class="dim">excused</span>';
+  v_em = {notmet: notMet.map(r => r.s.id), ws: wsMiss.map(r => r.s.id)};
+  return `<div class="card" id="stDetail"><div class="row" style="flex-wrap:wrap"><h2>${esc(ltTitle(t))}</h2>${ltStatsPick(c, L, u.stats.lt)}<span class="muted">${esc(t.group || 'No group')} · ${esc(t.items.map(ltPartLabel).join(' + '))}</span><div class="grow"></div>
+      <button class="btn" data-st="open" title="Open ${esc(t.code)}'s columns in Enter grades">Open in Enter grades</button></div>
+    <div class="stats">${tile('Met', met, `of ${act.length}`, '')}${t.items.length > 1 ? tile('Partly', part, 'some parts have credit', part.length ? 'watch' : '') : ''}${tile('Not met', no, 'attempted, no credit', no.length ? 'risk' : '')}${tile('Not attempted', nt, 'no marks yet')}${exc.length ? tile('Excused', exc, '') : ''}</div>
+    ${t.items.map(partLine).join('')}
+    <div class="row" style="margin-top:12px"><h3 style="margin:0">Students</h3><span class="muted">${plural(list.length, 'student')}${hide ? ` · ${nt.length} hidden` : ''}</span>
+      <label class="ctl" title="Hide students with no marks on this target"><input type="checkbox" id="stHide" ${u.stats.hideBlank ? 'checked' : ''}> Hide students with no marks${nt.length ? ` (${nt.length})` : ''}</label><div class="grow"></div>
+      <button class="btn" data-st="ltem" data-w="notmet" ${notMet.length ? '' : 'disabled'} title="Open Send emails with these students selected">✉ Email who hasn't met ${esc(t.code)} (${notMet.length})</button>
+      ${hasWs ? `<button class="btn" data-st="ltem" data-w="ws" ${wsMiss.length ? '' : 'disabled'} title="Students who haven't met ${esc(t.code)} and haven't turned in the worksheet">✉ Email missing the worksheet (${wsMiss.length})</button>` : ''}</div>
+    <div class="tblwrap" style="max-height:none;margin-top:6px"><table class="list"><thead><tr><th class="sortable" data-sts="name">Student${ar('name')}</th>${t.items.map(i => `<th class="r">${esc(ltPartLabel(i))}</th>`).join('')}<th class="sortable" data-sts="score">Status${ar('score')}</th><th class="sortable r" data-sts="course">Course${ar('course')}</th></tr></thead><tbody>
+      ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${showName(r.s, byName && srt)}</b></td>${r.v.map(x => `<td class="r">${mk(x)}</td>`).join('')}<td>${ST(r)}</td><td class="r ${courseCls(c, r.r)}">${r.r?.lt?.letter ? esc(r.r.letter) : '—'}</td></tr>`).join('')}
+    </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">Click a student for their summary. Dropped students aren't listed.</p></div>`;
+}
+let v_em = null;
+function renderLtStats(c, u, L) {
+  const v = $('#v-stats'), act = c.students.filter(s => !s.dropped), CG = computeCourse(c), t = ltByKey(c, u.stats.lt);
+  const detail = ltTargetHTML(c, u, act, CG, t, L);
+  v.innerHTML = `<div class="cards stack" style="max-width:1200px">${ltProgressHTML(c, act, CG)}${ltStatsHTML(c, act, null, u.stats.lt)}${detail}${ltRetestHTML(c, act, u.stats.lt)}</div>`;
+  v._list = [...v.querySelectorAll('#stDetail tr[data-sum]')].map(tr => tr.dataset.sum); v._em = v_em;
 }
 function renderStats() {
   const v = $('#v-stats'); const c = cls();
   if (!c) { v.innerHTML = noClassHTML(); return; }
   if (!c.students.length || !c.items.length) { v.innerHTML = needsDataHTML(c); return; }
-  const u = cui(), it = statsItem(c, u), CG = computeCourse(c), pass = passPct(c), RT = retestMap(c), orig = retestOrig(c, it);
+  const u = cui(), LTS = ltStatsOn(c), LL = LTS ? ltStatsKey(c, u) : null;
+  if (LTS && ltByKey(c, u.stats.lt)) { renderLtStats(c, u, LL); return; }
+  const it = LTS ? itemById(c, u.stats.lt) : statsItem(c, u), CG = computeCourse(c), RT = retestMap(c), orig = retestOrig(c, it);
+  // in a learning-target class, WeBWorK's "passing" is the passing letter's WeBWorK minimum
+  const wwIt = LTS && c.grading.lt.ww === 'item:' + it.id, wwMin = wwIt ? +c.grading.lt.rules[c.grading.pass]?.ww || 0 : 0, pass = wwMin || passPct(c);
+  v._pass = pass;
+  const ltWrap = () => { if (!LTS) return; const st = v.firstElementChild, act2 = c.students.filter(s => !s.dropped); st.style.maxWidth = '1200px';
+    st.insertAdjacentHTML('afterbegin', ltProgressHTML(c, act2, CG) + ltStatsHTML(c, act2, null, u.stats.lt)); st.insertAdjacentHTML('beforeend', ltRetestHTML(c, act2, u.stats.lt));
+    const d = st.querySelector('.card.hero:not(:first-child)'); if (d) { d.id = 'stDetail'; d.classList.remove('hero'); } };
   const act = c.students.filter(s => !s.dropped), ix = c.items.indexOf(it), num = it.type === 'num', max = +it.max || 0;
   const given = num && (orig ? act.some(s => isScore(getG(c, s.id, it.id))) : CG.giv.has(it.id));
   // ---- one row per student
@@ -2218,8 +2335,8 @@ function renderStats() {
   // ---- header: item picker
   const cats = [...new Set(c.items.map(i => i.cat || ''))];
   const pick = `<select id="stItem" title="The item to look at (← → step through)">${cats.map(k => `<optgroup label="${esc(k || 'No category')}">${c.items.filter(i => (i.cat || '') === k).map(i => `<option value="${i.id}" ${i === it ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
-  const head = `<div class="row" style="flex-wrap:wrap"><h2>Statistics</h2>
-      <button class="btn small" data-st="prev" ${ix ? '' : 'disabled'} title="Previous item (←)">‹</button>${pick}<button class="btn small" data-st="next" ${ix < c.items.length - 1 ? '' : 'disabled'} title="Next item (→)">›</button>
+  const head = `<div class="row" style="flex-wrap:wrap"><h2>${LTS ? esc(it.name) : 'Statistics'}</h2>
+      ${LTS ? ltStatsPick(c, LL, u.stats.lt) : `<button class="btn small" data-st="prev" ${ix ? '' : 'disabled'} title="Previous item (←)">‹</button>${pick}<button class="btn small" data-st="next" ${ix < c.items.length - 1 ? '' : 'disabled'} title="Next item (→)">›</button>`}
       <span class="muted">${isPF(it) ? `credit / no credit${it.lt ? ` · ${esc(ltPartLabel(it).toLowerCase())} of ${esc(it.lt)}` : ''}` : num ? `out of ${fmtPts(max)}` : 'comment item'}${it.cat ? ` · ${esc(it.cat)}` : ''}${orig ? ` · retest of ${esc(orig.name)}` : ''}</span><div class="grow"></div>
       <button class="btn" data-st="open" title="Open this column in Enter grades">Open in Enter grades</button></div>`;
   if (!num) {
@@ -2227,7 +2344,7 @@ function renderStats() {
     v.innerHTML = `<div class="cards stack" style="max-width:1100px"><div class="card hero">${head}
       <div class="stats"><div class="stat"><span>Filled in</span><b>${sc.length}</b><small>of ${act.length}</small></div><div class="stat"><span>Blank</span><b>${blank.length}</b></div></div>
       ${vals.size ? `<table class="list"><thead><tr><th>Value</th><th class="r">Students</th></tr></thead><tbody>${[...vals].sort((a, b) => b[1] - a[1] || natCmp(a[0], b[0])).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="r">${n}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing entered yet.</p>'}</div></div>`;
-    return;
+    ltWrap(); return;
   }
   // ---- summary numbers
   const hi = pts.length ? Math.max(...pts) : null, lo = pts.length ? Math.min(...pts) : null, sd = stdev(pcts), md = median(pcts);
@@ -2249,7 +2366,7 @@ function renderStats() {
     ${tile('Spread', sd != null ? `±${r1(sd)}` : '—', 'standard deviation, % points')}
     ${tile('High', fmtPts(hi), hi != null && max ? fmtPct(hi / max * 100) : '', '', who(sc.filter(r => +r.raw === hi), 'High'))}
     ${tile('Low', fmtPts(lo), lo != null && max ? fmtPct(lo / max * 100) : '', '', who(sc.filter(r => +r.raw === lo), 'Low'))}
-    ${tile('Below passing', below.length, sc.length ? `${Math.round(below.length / sc.length * 100)}% of graded · under ${pass}%` : `under ${pass}%`, below.length ? 'risk' : '', who(below, 'Below passing'))}
+    ${tile(wwMin ? `Below the ${esc(c.grading.pass)} minimum` : 'Below passing', below.length, sc.length ? `${Math.round(below.length / sc.length * 100)}% of graded · under ${pass}%` : `under ${pass}%`, below.length ? 'risk' : '', who(below, 'Below passing'))}
     ${orig ? tile('Didn\'t retake', blank.length, 'never missing') : tile('Missing', missing.length, given ? 'blank, counts as 0' : 'not graded yet', missing.length ? 'watch' : '', who(missing, 'Missing'))}
   </div>`;
   // ---- spread: histogram, letters, exact scores
@@ -2258,7 +2375,7 @@ function renderStats() {
   const spread = pf ? (sc.length || missing.length ? `<div class="ltbar" title="Credit ${yes.length} · no credit ${no.length} · not attempted ${missing.length}">${[[yes.length, 'var(--green)'], [no.length, 'var(--red)'], [missing.length, 'var(--amber)']].filter(x => x[0]).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div>` : '<p class="muted" style="margin:0">No marks yet.</p>')
     : pcts.length ? `<div class="two" style="gap:20px">
       <div><h3 style="margin-top:4px">Scores</h3>${histHTML(c, pcts, 'student')}</div>
-      <div><h3 style="margin-top:4px">Letters</h3><div class="dist">${dist.map(([l, n]) => `<div title="${plural(n, 'student')} with ${l}"><span>${n}</span><i style="height:${Math.round(n / maxD * 40)}px"></i><span>${l}</span></div>`).join('')}</div>
+      <div>${LTS ? '' : `<h3 style="margin-top:4px">Letters</h3><div class="dist">${dist.map(([l, n]) => `<div title="${plural(n, 'student')} with ${l}"><span>${n}</span><i style="height:${Math.round(n / maxD * 40)}px"></i><span>${l}</span></div>`).join('')}</div>`}
         ${exact.size <= 20 ? `<h3>Each score</h3><div class="chips">${[...exact].sort((a, b) => b[0] - a[0]).map(([p, n]) => `<span class="chip" style="cursor:default" title="${plural(n, 'student')} scored ${fmtPts(p)}">${fmtPts(p)}<b>${n}</b></span>`).join('')}</div>` : ''}</div>
     </div>` : '<p class="muted" style="margin:0">No scores yet.</p>';
   // ---- compared with the rest of its category, and retests
@@ -2291,29 +2408,32 @@ function renderStats() {
       ${comp.length ? `<div class="note" style="margin-bottom:0">${comp.join('<br>')}</div>` : ''}</div>
     <div class="card"><div class="row"><h2>Students</h2><span class="muted">${plural(list.length, 'student')}${hide ? ` · ${noScore.length} hidden` : ''}</span>
       <label class="ctl" title="Hide students with no score on this item (often students who stopped attending). The numbers above never count them anyway."><input type="checkbox" id="stHide" ${u.stats.hideBlank ? 'checked' : ''}> Hide students with no score${noScore.length ? ` (${noScore.length})` : ''}</label><div class="grow"></div>
-      ${orig ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email ${pf ? 'not attempted' : 'missing'} (${missing.length})</button>`}
-      <button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students ${pf ? 'without credit' : `below ${pass}%`} on ${esc(it.name)} selected">✉ Email ${pf ? 'no credit' : 'below passing'} (${below.length})</button></div>${table}</div>${ltStatsHTML(c, act, it)}</div>`;
-  v._list = list.map(r => r.s.id);
+      ${orig || isCalc(it) ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email ${pf ? 'not attempted' : 'missing'} (${missing.length})</button>`}
+      ${isCalc(it) ? '' : `<button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students ${pf ? 'without credit' : `below ${pass}%`} on ${esc(it.name)} selected">✉ Email ${pf ? 'no credit' : wwMin ? `below ${pass}%` : 'below passing'} (${below.length})</button>`}</div>${table}</div>${LTS ? '' : ltStatsHTML(c, act, it)}</div>`;
+  v._list = list.map(r => r.s.id); ltWrap();
 }
 $('#v-stats').addEventListener('click', e => {
   const c = cls(), u = cui(); if (!c || !u) return;
   const h = e.target.closest('[data-sts]'); if (h) { u.stats.sort = click1(u.stats.sort, h.dataset.sts); save(); return renderStats(); }
   const b = e.target.closest('[data-st]');
   if (b) {
-    const a = b.dataset.st, it = itemById(c, u.stats.iid);
+    const LTS = ltStatsOn(c), a = b.dataset.st, t = LTS ? ltByKey(c, u.stats.lt) : null, it = itemById(c, LTS ? u.stats.lt : u.stats.iid);
     if (a === 'prev') statsStep(-1); else if (a === 'next') statsStep(1);
+    else if (a === 'open' && t) { S.lts = new Set([ltKey(t.code)]); S.part = ''; goToColumn(t.items[0].id); }
     else if (a === 'open' && it) goToColumn(it.id);
+    else if (a === 'ltem') { const ids = $('#v-stats')._em?.[b.dataset.w] || []; S.emSel = new Set(ids); const E = u.em; E.filter = 'all'; E.mode = 'each'; setView('emails'); toast(`${plural(ids.length, 'student')} selected for email`); }
     else if ((a === 'emmiss' || a === 'emlow') && it) {
-      const E = u.em; E.iid = it.id; E.filter = a === 'emmiss' ? 'missing' : 'below'; if (a === 'emlow') E.pct = passPct(c);
+      const E = u.em; E.iid = it.id; E.filter = a === 'emmiss' ? 'missing' : 'below'; if (a === 'emlow') E.pct = $('#v-stats')._pass || passPct(c);
       S.emSel = null; save(); setView('emails');
     }
     return;
   }
   const st = e.target.closest('tr[data-stit]'); if (st) { u.stats.iid = st.dataset.stit; save(); renderStats(); scrollTo(0, 0); return; }
+  const sk = e.target.closest('tr[data-stsel]'); if (sk) { u.stats.lt = sk.dataset.stsel; save(); renderStats(); $('#stDetail')?.scrollIntoView({block: 'start', behavior: 'smooth'}); return; }
   const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-stats')._list);
 });
 $('#v-stats').addEventListener('change', e => {
-  if (e.target.id === 'stItem') { cui().stats.iid = e.target.value; save(); renderStats(); }
+  if (e.target.id === 'stItem') { const c = cls(); if (c && ltStatsOn(c)) cui().stats.lt = e.target.value; else cui().stats.iid = e.target.value; save(); renderStats(); }
   else if (e.target.id === 'stHide') { cui().stats.hideBlank = e.target.checked; save(); renderStats(); }
 });
 
@@ -4579,7 +4699,7 @@ function helpDialog() {
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
    <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs.</p>
-   <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd>, <kbd>C</kbd> or <kbd>Z</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down (<kbd>Z</kbd> and <kbd>X</kbd> sit side by side). To enter one exam's targets student by student, pick Exam and the targets, and check <b>Enter across →</b>: each mark moves to the student's next column, then the next student; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}.</p>
+   <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd>, <kbd>C</kbd> or <kbd>Z</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down (<kbd>Z</kbd> and <kbd>X</kbd> sit side by side). To enter one exam's targets student by student, pick Exam and the targets, and check <b>Enter across →</b>: each mark moves to the student's next column, then the next student; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}. <b>Statistics</b> shows course progress (letters, who is one step from the next letter, targets met per group), every target, one target's students with emails for who hasn't met it, and a retest planning table.</p>
    <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
