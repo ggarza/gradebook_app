@@ -70,7 +70,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 2. **Tabs:** Enter grades · Course grades · Statistics · Send emails · Set up class · Export & import · Manage data, plus **⌨ Shortcuts ?**.
 3. **Banner** (only when needed): saved data couldn't be read, or the browser has no gradebook but automatic copies exist.
 4. The app reopens on the last tab used, with each class's filters and sort as they were left.
-5. **Tooltips** are the app's own, not the browser's: they appear after ¼ second anywhere over the cell, header or button (not just its text), follow the cursor, and hide on leaving, clicking, typing or scrolling. In code, elements still use `title=""`; it's moved to `data-tip` on hover. Missing counts on Course grades (student rows and Check assignments) name the items or students.
+5. **Tooltips** are the app's own, not the browser's: they appear after ¼ second anywhere over the cell, header or button (not just its text), follow the cursor, and hide on leaving, clicking, typing or scrolling. In code, elements still use `title=""`; it's moved to `data-tip` on hover. Missing counts on Course grades (student rows and Check assignments) name the items or students. Filter-bar controls, category chips, the status-bar legend, Course grades' status chips and buttons, and the Course grade setup headers explain themselves in tooltips.
 
 ## Enter grades
 

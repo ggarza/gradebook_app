@@ -283,14 +283,14 @@ details summary{cursor:pointer}
   <section id="v-grades" class="view">
     <div id="gradesEmpty" class="empty" hidden></div>
     <div class="filters" id="filters">
-      <div class="search"><input id="stuQ" type="search" placeholder="Find student" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
+      <div class="search"><input id="stuQ" type="search" placeholder="Find student" title="Show only students whose name, username, email or ID contains these words (/)" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
       <div class="search"><input id="itemQ" type="search" placeholder="Find items" title="Find items by name or category. Separate several with commas, e.g. quiz, exam 2" autocomplete="off" spellcheck="false"><kbd>\</kbd></div>
       <div class="chips" id="catChips"></div>
       <span style="position:relative"><button class="btn small" id="missBtn" aria-haspopup="true" title="List only the students who still need a grade: those with a blank in the items you check (or anything missing). Handy for chasing late work.">Only missing ▾</button><div class="colsmenu" id="missMenu" hidden></div></span>
-      <label class="ctl" id="droppedCtl"><input type="checkbox" id="showDropped"> Show dropped</label>
+      <label class="ctl" id="droppedCtl" title="Also list students marked dropped (dimmed). Their grades are kept; they're left out of exports and class statistics."><input type="checkbox" id="showDropped"> Show dropped</label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
       <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
-      <button class="btn small ghost" id="clearF">Clear filters</button>
+      <button class="btn small ghost" id="clearF" title="Clear both searches, the category chips, Only missing and Show dropped. Hidden columns stay hidden (use Columns ▾).">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
     </div>
     <div class="gridwrap" id="gridwrap" tabindex="0"><table id="grid" class="grid"></table></div>
@@ -1180,7 +1180,7 @@ function renderFilterUI() {
   const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
-  $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('') : '';
+  $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}" title="Show only ${esc(k)} items (formula columns in ${esc(k)} too). Click more chips to add their categories.">${esc(k)}</button>`).join('') : '';
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
@@ -1321,11 +1321,11 @@ function renderStatus() {
   $('#statusbar').innerHTML = `<button class="btn small" data-sb="undo" title="Undo (${CMD}Z)" ${S.undo.length ? '' : 'disabled'}>↶ Undo</button><button class="btn small" data-sb="redo" title="Redo (${CMD}Y)" ${S.redo.length ? '' : 'disabled'}>↷ Redo</button>
     <button class="btn small" data-sb="note" title="Add or edit a note on the selected cell (N or ${ALT}N)">📝 Note</button><button class="btn small" data-sb="sum" title="Open the selected student's summary (I or ${ALT}I)">Summary</button><button class="btn small" data-sb="hist" title="Every grade and note change, with Revert and Move (H for the selected cell, ${ALT}H for the class)">🕘 History</button>
     <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items${hiddenIds(c).size ? ` (<a href="#" data-sb="cols" title="Show or hide columns">${hiddenIds(c).size} hidden</a>)` : ''} · ${changed} changed this session</span><span class="grow"></span>
-    <span class="legend"><span class="sw" style="background:var(--chg)"></span>changed</span>
-    <span class="legend"><span class="dot"></span>not exported yet</span>
-    <span class="legend"><span class="tri"></span>note</span>
-    <span class="legend"><b style="color:var(--amber)">95</b>&nbsp;over max</span>
-    <span class="legend"><i>EX</i>&nbsp;excused</span>`;
+    <span class="legend" title="Amber background: you changed this cell since opening this class (Undo goes back)"><span class="sw" style="background:var(--chg)"></span>changed</span>
+    <span class="legend" title="Blue dot: changed since this item was last exported for Brightspace"><span class="dot"></span>not exported yet</span>
+    <span class="legend" title="Amber corner: the cell has a note (hover to read it, N to edit)"><span class="tri"></span>note</span>
+    <span class="legend" title="Bold amber number: above the item's Out of (kept, counts as extra credit)"><b style="color:var(--amber)">95</b>&nbsp;over max</span>
+    <span class="legend" title="EX: excused, left out of averages and the missing count, exported as blank"><i>EX</i>&nbsp;excused</span>`;
   $('#resortBtn').hidden = !(S.sortStale && S.sort.length);
 }
 /* After a change, update averages and course grades on every visible row (a first score on an item changes everyone's course grade). */
@@ -1743,10 +1743,10 @@ function renderCourse() {
     </div>
     <div class="filters" style="margin-bottom:8px">
       <div class="search"><input id="cgQ" type="search" placeholder="Find student" value="${esc(S.cgQ)}" autocomplete="off"><kbd>/</kbd></div>
-      <div class="chips">${['all', 'risk', 'watch', 'ok'].map(k => `<button class="chip ${f === k ? 'on' : ''}" data-cgf="${k}">${k === 'all' ? 'All' : STATUS[k]}<b>${k === 'all' ? act.length : counts[k]}</b></button>`).join('')}</div>
+      <div class="chips">${['all', 'risk', 'watch', 'ok'].map(k => `<button class="chip ${f === k ? 'on' : ''}" data-cgf="${k}" title="${({all: 'Every student', risk: 'At risk: meets one of the At risk rules in Set up class → Course grade', watch: 'Watch: close to passing (within the Watch margin) or has a missing item', ok: 'On track: none of the above'})[k]}">${k === 'all' ? 'All' : STATUS[k]}<b>${k === 'all' ? act.length : counts[k]}</b></button>`).join('')}</div>
       <div class="grow"></div>
-      <button class="btn" data-cga="email" ${list.length ? '' : 'disabled'}>✉ Email these ${list.length}</button>
-      <button class="btn" data-cga="print" ${list.length ? '' : 'disabled'}>Print summaries</button>
+      <button class="btn" data-cga="email" ${list.length ? '' : 'disabled'} title="Open Send emails with the students listed here selected">✉ Email these ${list.length}</button>
+      <button class="btn" data-cga="print" ${list.length ? '' : 'disabled'} title="Print a one-page summary for each student listed here">Print summaries</button>
     </div>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr>
       <th class="sortable" data-cgs="name">Student${ar('name')}</th><th class="sortable r" data-cgs="course">Course${ar('course')}</th><th>Letter</th><th class="sortable" data-cgs="status">Status${ar('status')}</th><th class="sortable r" data-cgs="missing">Missing${ar('missing')}</th>
@@ -2223,7 +2223,7 @@ function courseCardHTML(c) {
   const examOpts = G.cats.map(k => `<option ${G.risk.examCat === k.name ? 'selected' : ''}>${esc(k.name)}</option>`).join('');
   return `<div class="card hero" id="courseCard"><div class="row"><h2>Course grade</h2></div>
     <p class="sub">Each category's average is weighted by its percentage. Blank items count as 0 once any classmate has a score on them; items typed as <b>EX</b> (excused) never count. Categories with weight 0 aren't part of the course grade.</p>
-    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Category</th><th class="r">Weight</th><th class="r">Drop lowest</th><th>Combine items by</th><th class="r">Items</th><th></th></tr></thead><tbody>${catRows}</tbody>
+    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Category</th><th class="r" title="Share of the course grade. Categories with 0 don't count.">Weight</th><th class="r" title="Leave out each student's lowest N items in this category (by percentage). Blanks it leaves out aren't missing.">Drop lowest</th><th title="Equal weight: every item counts the same. Total points: bigger items count more.">Combine items by</th><th class="r" title="Points items in this category">Items</th><th></th></tr></thead><tbody>${catRows}</tbody>
       <tfoot><tr><td><button class="btn small" data-act="kadd">＋ Add category</button></td><td class="r"><b class="${Math.abs(tot - 100) < 1e-6 ? 'ok' : tot ? 'warn' : 'muted'}">${r1(tot).replace(/\.0$/, '')}%</b></td><td colspan="4" class="muted" style="font-size:12.5px">${Math.abs(tot - 100) < 1e-6 ? 'Weights add up to 100%.' : tot ? 'Weights don\'t add up to 100%. Grades still work (each category counts in proportion), but check the numbers.' : 'No weights yet: the course grade is total points over every graded item.'}</td></tr></tfoot></table></div>
     <div class="two" style="margin-top:14px;gap:16px">
       <div><h3 style="margin-top:0">Letter grades</h3>
