@@ -4635,6 +4635,11 @@ $('#v-emails').addEventListener('click', async e => {
   const cp = tg.closest('[data-copy]'); if (cp) { const s = stuById(c, cp.dataset.copy); const subj = fillOne(DB.work.subject, c, s, E, R.CG); copyText(`To: ${s.email || ''}\nSubject: ${subj}\n\n${fillOne(DB.work.body, c, s, E, R.CG)}`); if (s.email) logEmail(c, [s.id], 'copied', subj, 'each', E); return; }
   if (id === 'gMail') { if (R.bcc.length) logEmail(c, R.bccIds, 'mail app', R.gSubj, 'bcc', E); return; }
   if (id === 'gEml') { download(safeName(`${c.name} group email.eml`), emlText(DB.me.bccTo || '', R.bcc, R.gSubj, R.gBody), 'message/rfc822'); logEmail(c, R.bccIds, '.eml', R.gSubj, 'bcc', E); return; }
+  if (tg.closest('[data-mmcsv]')) {
+    const ss = R.selIds.map(k => stuById(c, k)).filter(x => x && x.email); if (!ss.length) return;
+    download(safeName(`${c.name} mail merge.csv`), mergeCSV(c, ss, E, R.CG)); logEmail(c, ss.map(x => x.id), 'CSV', fillBcc(DB.work.subject, c, E), 'each', E);
+    toast(`Downloaded a CSV with ${plural(ss.length, 'student')}`); return;
+  }
   if (id === 'gCopyAddr') { copyText(R.bcc.join(', ')); logEmail(c, R.bccIds, 'copied', R.gSubj, 'bcc', E); return; }
   if (id === 'gCopyMsg') { copyText(`Subject: ${R.gSubj}\n\n${R.gBody}`); return; }
   const del = tg.closest('[data-elogdel]'); if (del) { c.emails = c.emails.filter(x => x.id !== del.dataset.elogdel); save(); renderEmRight(); toast('Removed from the email log'); return; }
@@ -4720,9 +4725,11 @@ function renderEmRight() {
       <div style="font-size:12.5px;margin-top:6px"><b>Subject:</b> ${esc(ctx.gSubj)}</div><div class="body">${esc(ctx.gBody)}</div>
       <p class="dim" style="margin:0 0 8px;font-size:12.5px">Names are left out of a group email, so “Hi {first},” reads “Hi,”. Use Separate emails for personal greetings.</p>
       <div id="longNote"></div>
-      <div class="row"><a class="btn primary" id="gMail" ${ctx.bcc.length ? '' : 'aria-disabled="true"'}>Open in mail app</a><button class="btn" id="gEml" ${ctx.bcc.length ? '' : 'disabled'}>Download .eml</button><button class="btn" id="gCopyAddr" ${ctx.bcc.length ? '' : 'disabled'}>Copy BCC list</button><button class="btn" id="gCopyMsg">Copy message</button></div></div>`;
+      <div class="row"><a class="btn primary" id="gMail" ${ctx.bcc.length ? '' : 'aria-disabled="true"'}>Open in mail app</a><button class="btn" id="gEml" ${ctx.bcc.length ? '' : 'disabled'}>Download .eml</button><button class="btn" data-mmcsv ${ctx.bcc.length ? '' : 'disabled'} title="A CSV for a mail merge app: a row per student with an email, a column for each placeholder, and the filled-in subject and message">Download CSV</button><button class="btn" id="gCopyAddr" ${ctx.bcc.length ? '' : 'disabled'}>Copy BCC list</button><button class="btn" id="gCopyMsg">Copy message</button></div></div>`;
   } else {
     emPrevIx = Math.max(0, Math.min(sel.length - 1, emPrevIx));
+    const nE = sel.filter(s => s.email).length;
+    const csvBtn = `<button class="btn" data-mmcsv ${nE ? '' : 'disabled'} title="A CSV for a mail merge app with all ${plural(nE, 'selected student')} who have an email${sel.length > nE ? ` (${sel.length - nE} without email left out)` : ''}: a column for each placeholder, and each student's filled-in subject and message">Download CSV</button>`;
     const shown = emShowAll || sel.length === 1 ? sel : [sel[emPrevIx]];
     if (sel.length > 1) h += `<div class="row" style="margin-bottom:8px">${emShowAll ? `<span class="muted">All ${sel.length} emails</span>` : `<button class="btn small" data-prev="-1" ${emPrevIx ? '' : 'disabled'} title="Previous email">‹ Previous</button><span><b>${emPrevIx + 1}</b> of ${sel.length}</span><button class="btn small" data-prev="1" ${emPrevIx < sel.length - 1 ? '' : 'disabled'} title="Next email">Next ›</button>`}<div class="grow"></div><button class="btn small ghost" data-prev="all">${emShowAll ? 'One at a time' : 'Show all'}</button></div>`;
     for (const s of shown) {
@@ -4731,7 +4738,7 @@ function renderEmRight() {
       const m = it && itemCtx && mailedAbout(c, s.id, it.id);
       h += `<div class="draft"><div class="row" style="justify-content:space-between"><b>${esc(plainName(s))}${m ? ' <span class="tag sent">✉ sent</span>' : ''}</b><span class="muted" style="font-size:12.5px">${s.email ? esc(s.email) : 'no email on file'}</span></div>
         <div style="font-size:12.5px"><b>Subject:</b> ${esc(subj)}</div><div class="body">${esc(body)}</div>
-        <div class="row">${mailto ? `<a class="btn primary" href="${esc(mailto)}" data-mailk="${s.id}">Open in mail app</a>` : ''}<button class="btn" data-eml="${s.id}" ${s.email ? '' : 'disabled'}>Download .eml</button><button class="btn" data-copy="${s.id}">Copy</button></div></div>`;
+        <div class="row">${mailto ? `<a class="btn primary" href="${esc(mailto)}" data-mailk="${s.id}">Open in mail app</a>` : ''}<button class="btn" data-eml="${s.id}" ${s.email ? '' : 'disabled'}>Download .eml</button>${csvBtn}<button class="btn" data-copy="${s.id}">Copy</button></div></div>`;
     }
   }
   const log = c.emails.slice().reverse();
@@ -4766,6 +4773,25 @@ function parseCSV(t) {
 }
 const csvCell = v => { v = String(v ?? ''); return /[",\r\n]|^\s|\s$/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 const csvLine = a => a.map(csvCell).join(',');
+/* Download CSV (for a mail merge app): a row per selected student with an email. Email, First Name and Last Name (the merge app's
+   own {first} {last} {name}), a column per placeholder named as here (so {course} is {csv:course}; targets-only ones left out
+   in a weighted class), one per {item: …}-style tag in the draft, then subject and message: the whole draft filled in. Blank
+   cells stay blank, so the merge app leaves out their lines too. Multi-line values are quoted, without a leading line break. */
+function mergeCSV(c, ss, E, CG) {
+  const w = DB.work, lt = c.grading.style === 'targets';
+  const keys = PH.filter(k => !['first', 'last', 'name'].includes(k) && (lt || !LT_PH.includes(k)));
+  // {item: Exam 1} and friends in the draft, as columns "item: Exam 1" (none whose header the merge app would read as a name or email)
+  const refs = [...new Map([...(w.subject + '\n' + w.body).matchAll(ITEM_REF)].map(m => [m[1].toLowerCase() + ': ' + refItem(c, m[2])?.name, [m[1].toLowerCase(), refItem(c, m[2])]]))]
+    .filter(([h, [, it]]) => it && !/first|last|e-?mail/i.test(h));
+  const rows = [['Email', 'First Name', 'Last Name', ...keys, ...refs.map(([h]) => h), 'subject', 'message']];
+  for (const st of ss) {
+    if (!st.email) continue;
+    const map = stuMap(c, st, E, CG);
+    rows.push([st.email, st.first || '', st.last || '', ...keys.map(k => String(map[k] ?? '').replace(/^\n+/, '')),
+      ...refs.map(([, [kind, it]]) => itemRefVal(c, st, kind, it)), fillOne(w.subject, c, st, E, CG), fillOne(w.body, c, st, E, CG)]);
+  }
+  return '\ufeff' + rows.map(csvLine).join('\r\n') + '\r\n';
+}
 
 /* ================= Import (Brightspace exports or any CSV) ================= */
 /* Rows are matched to students by Username, ID, email or name, so their order never matters.
