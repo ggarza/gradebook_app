@@ -56,6 +56,8 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .search kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel3);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+table.list tr.sel td{background:rgba(91,157,255,.10)}
+.ltbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--panel2);margin:6px 0;min-width:80px}.ltbar i{display:block}
 #ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
 .chip{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text)}
@@ -2104,6 +2106,19 @@ function statsStep(d) {
   const i = c.items.indexOf(statsItem(c, u)), j = Math.max(0, Math.min(c.items.length - 1, i + d));
   if (j === i) return; u.stats.iid = c.items[j].id; save(); renderStats();
 }
+/* Statistics: every learning target at a glance (credit on each part, met, partly), the current item's target marked. Click a row to look at its first part. */
+function ltStatsHTML(c, act, cur) {
+  const T = ltTargets(c); if (!T.length) return '';
+  const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
+  const cnt = (t, f) => act.filter(s => f(ltState(c, s.id, t))).length;
+  const part = it => { const n = act.filter(s => getG(c, s.id, it.id) === '1').length, z = act.filter(s => getG(c, s.id, it.id) === '0').length; return `<span title="${esc(it.name)}: ${n} credit, ${z} no credit">${esc(ltPartLabel(it))} <b class="ok">${n}</b>${z ? `<span class="bad"> ✗${z}</span>` : ''}</span>`; };
+  return `<div class="card"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')} · ${plural(act.length, 'student')}</span></div>
+    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Target</th><th>Credit on each part</th><th class="r">Met</th><th class="r">Partly</th><th class="r" title="Has a mark on at least one part">Attempted</th><th style="width:30%"></th></tr></thead><tbody>
+    ${groups.map(g => `<tr class="cat"><td colspan="6"><b>${esc(g || 'No group')}</b></td></tr>` + T.filter(t => t.group === g).map(t => { const met = cnt(t, x => x === 'met'), pt = cnt(t, x => x === 'part'), at = act.filter(s => t.items.some(it => getG(c, s.id, it.id) !== '')).length;
+      return `<tr class="click${t.items.includes(cur) ? ' sel' : ''}" data-stit="${t.items[0].id}" title="Look at ${esc(t.items[0].name)}"><td><b>${esc(t.code)}</b>${t.name ? ` <span class="dim">${esc(t.name)}</span>` : ''}</td><td>${t.items.map(part).join(' · ')}</td><td class="r">${met}</td><td class="r ${pt ? 'warn' : ''}">${pt || ''}</td><td class="r">${at}</td>
+        <td><div class="ltbar">${[[met, 'var(--green)'], [pt, 'var(--amber)'], [act.length - met - pt, 'var(--line2)']].filter(x => x[0] > 0).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div></td></tr>`; }).join('')).join('')}
+    </tbody></table></div></div>`;
+}
 function renderStats() {
   const v = $('#v-stats'); const c = cls();
   if (!c) { v.innerHTML = noClassHTML(); return; }
@@ -2135,7 +2150,7 @@ function renderStats() {
   const pick = `<select id="stItem" title="The item to look at (← → step through)">${cats.map(k => `<optgroup label="${esc(k || 'No category')}">${c.items.filter(i => (i.cat || '') === k).map(i => `<option value="${i.id}" ${i === it ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
   const head = `<div class="row" style="flex-wrap:wrap"><h2>Statistics</h2>
       <button class="btn small" data-st="prev" ${ix ? '' : 'disabled'} title="Previous item (←)">‹</button>${pick}<button class="btn small" data-st="next" ${ix < c.items.length - 1 ? '' : 'disabled'} title="Next item (→)">›</button>
-      <span class="muted">${num ? `out of ${fmtPts(max)}` : 'comment item'}${it.cat ? ` · ${esc(it.cat)}` : ''}${orig ? ` · retest of ${esc(orig.name)}` : ''}</span><div class="grow"></div>
+      <span class="muted">${isPF(it) ? `credit / no credit${it.lt ? ` · ${esc(ltPartLabel(it).toLowerCase())} of ${esc(it.lt)}` : ''}` : num ? `out of ${fmtPts(max)}` : 'comment item'}${it.cat ? ` · ${esc(it.cat)}` : ''}${orig ? ` · retest of ${esc(orig.name)}` : ''}</span><div class="grow"></div>
       <button class="btn" data-st="open" title="Open this column in Enter grades">Open in Enter grades</button></div>`;
   if (!num) {
     const vals = new Map(); for (const r of sc) vals.set(r.raw, (vals.get(r.raw) || 0) + 1);
@@ -2148,7 +2163,16 @@ function renderStats() {
   const hi = pts.length ? Math.max(...pts) : null, lo = pts.length ? Math.min(...pts) : null, sd = stdev(pcts), md = median(pcts);
   const who = (rs, w) => rs.length ? ` title="${esc(w)}: ${esc(rs.map(r => plainName(r.s)).join(', '))}"` : '';
   const tile = (lbl, val, sub, cls2 = '', tip = '') => `<div class="stat ${cls2}"${tip}><span>${lbl}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
-  const tiles = `<div class="stats">
+  const pf = isPF(it), yes = sc.filter(r => r.raw === '1'), no = sc.filter(r => r.raw === '0');
+  const tgt = pf && it.lt ? ltTargets(c).find(t => ltKey(t.code) === ltKey(it.lt)) : null;
+  const tgtMet = tgt ? act.filter(s => ltState(c, s.id, tgt) === 'met') : [];
+  const tiles = pf ? `<div class="stats">
+    ${tile('Credit', `<span class="ok">✓ ${yes.length}</span>`, sc.length ? `${Math.round(yes.length / sc.length * 100)}% of attempts` : 'no attempts yet', '', who(yes, 'Credit'))}
+    ${tile('No credit', `<span class="bad">✗ ${no.length}</span>`, 'attempted', no.length ? 'risk' : '', who(no, 'No credit'))}
+    ${tile('Not attempted', missing.length + (given ? 0 : blank.length), given ? 'blank' : 'not given yet', missing.length ? 'watch' : '', who(given ? missing : blank, 'Not attempted'))}
+    ${ex.length ? tile('Excused', ex.length, '') : ''}
+    ${tgt ? tile(`Target ${esc(tgt.code)} met`, tgtMet.length, `of ${act.length} · ${esc(tgt.items.map(ltPartLabel).join(' + '))}${tgt.group ? ' · ' + esc(tgt.group) : ''}`, '', who(tgtMet.map(s => ({s})), 'Met')) : ''}
+  </div>` : `<div class="stats">
     ${tile('Graded', sc.length, `of ${act.length}${ex.length ? ` · ${ex.length} EX` : ''}`)}
     ${tile('Average', `<span class="tag ${gradeCls(c, avg)}">${fmtPct(avg)}</span>`, avgPts != null ? `${fmtPts(round1(avgPts))} / ${fmtPts(max)} points` : '')}
     ${tile('Median', fmtPct(md), md != null ? `${fmtPts(round1(md / 100 * max))} points` : '')}
@@ -2161,7 +2185,8 @@ function renderStats() {
   // ---- spread: histogram, letters, exact scores
   const dist = [...LETTERS, 'F'].map(l => [l, pcts.filter(p => letterFor(c, p) === l).length]), maxD = Math.max(1, ...dist.map(d => d[1]));
   const exact = new Map(); for (const p of pts) exact.set(p, (exact.get(p) || 0) + 1);
-  const spread = pcts.length ? `<div class="two" style="gap:20px">
+  const spread = pf ? (sc.length || missing.length ? `<div class="ltbar" title="Credit ${yes.length} · no credit ${no.length} · not attempted ${missing.length}">${[[yes.length, 'var(--green)'], [no.length, 'var(--red)'], [missing.length, 'var(--amber)']].filter(x => x[0]).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div>` : '<p class="muted" style="margin:0">No marks yet.</p>')
+    : pcts.length ? `<div class="two" style="gap:20px">
       <div><h3 style="margin-top:4px">Scores</h3>${histHTML(c, pcts, 'student')}</div>
       <div><h3 style="margin-top:4px">Letters</h3><div class="dist">${dist.map(([l, n]) => `<div title="${plural(n, 'student')} with ${l}"><span>${n}</span><i style="height:${Math.round(n / maxD * 40)}px"></i><span>${l}</span></div>`).join('')}</div>
         ${exact.size <= 20 ? `<h3>Each score</h3><div class="chips">${[...exact].sort((a, b) => b[0] - a[0]).map(([p, n]) => `<span class="chip" style="cursor:default" title="${plural(n, 'student')} scored ${fmtPts(p)}">${fmtPts(p)}<b>${n}</b></span>`).join('')}</div>` : ''}</div>
@@ -2186,7 +2211,9 @@ function renderStats() {
   const key = r => srt.key === 'course' ? (r.r.pct ?? -1) : rank(r);
   const noScore = rows.filter(r => r.kind === 'missing' || r.kind === 'blank'), hide = u.stats.hideBlank && noScore.length;
   const list = rows.filter(r => !hide || !noScore.includes(r)).sort((a, b) => byName ? nameCmp(srt)(a.s, b.s) : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
-  const cell = r => r.kind === 'score' ? `<td class="r">${esc(r.raw)}</td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td>` : r.kind === 'ex' ? '<td class="r"><i>EX</i></td><td class="r dim">excused</td>' : r.kind === 'missing' ? '<td class="r warn">—</td><td class="r warn">missing</td>' : `<td class="r dim">—</td><td class="r dim">${orig ? '' : 'not yet'}</td>`;
+  const cell = r => r.kind === 'score' && pf ? `<td class="r ${gradeCls(c, r.pct)}">${esc(markOf(it, r.raw))}</td><td class="r ${gradeCls(c, r.pct)}">${r.raw === '1' ? 'credit' : r.raw === '0' ? 'no credit' : ''}</td>`
+    : r.kind === 'missing' && pf ? '<td class="r warn">—</td><td class="r warn">not attempted</td>'
+    : r.kind === 'score' ? `<td class="r">${esc(r.raw)}</td><td class="r ${gradeCls(c, r.pct)}">${fmtPct(r.pct)}</td>` : r.kind === 'ex' ? '<td class="r"><i>EX</i></td><td class="r dim">excused</td>' : r.kind === 'missing' ? '<td class="r warn">—</td><td class="r warn">missing</td>' : `<td class="r dim">—</td><td class="r dim">${orig ? '' : 'not yet'}</td>`;
   const table = `<div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th class="sortable" data-sts="name">Student${ar('name')}</th><th class="sortable r" data-sts="score" colspan="2">Score${ar('score')}</th><th class="sortable r" data-sts="course">Course${ar('course')}</th><th></th></tr></thead><tbody>
     ${list.map(r => `<tr class="click" data-sum="${r.s.id}"><td><b>${showName(r.s, byName && srt)}</b></td>${cell(r)}<td class="r ${courseCls(c, r.r)}">${r.r.lt ? (r.r.lt.letter ? esc(r.r.letter) : '—') : `${fmtPct(r.r.pct)} ${r.r.pct != null ? esc(r.r.letter) : ''}`}</td><td class="muted" style="font-size:12.5px">${r.note}</td></tr>`).join('')}
     </tbody></table></div><p class="dim" style="font-size:12.5px;margin:6px 0 0">Click a student for their summary. Dropped students aren't listed. ${HEAT_KEY(c)}</p>`;
@@ -2194,8 +2221,8 @@ function renderStats() {
       ${comp.length ? `<div class="note" style="margin-bottom:0">${comp.join('<br>')}</div>` : ''}</div>
     <div class="card"><div class="row"><h2>Students</h2><span class="muted">${plural(list.length, 'student')}${hide ? ` · ${noScore.length} hidden` : ''}</span>
       <label class="ctl" title="Hide students with no score on this item (often students who stopped attending). The numbers above never count them anyway."><input type="checkbox" id="stHide" ${u.stats.hideBlank ? 'checked' : ''}> Hide students with no score${noScore.length ? ` (${noScore.length})` : ''}</label><div class="grow"></div>
-      ${orig ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email missing (${missing.length})</button>`}
-      <button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students below ${pass}% on ${esc(it.name)} selected">✉ Email below passing (${below.length})</button></div>${table}</div></div>`;
+      ${orig ? '' : `<button class="btn" data-st="emmiss" ${missing.length ? '' : 'disabled'} title="Open Send emails with the students missing ${esc(it.name)} selected">✉ Email ${pf ? 'not attempted' : 'missing'} (${missing.length})</button>`}
+      <button class="btn" data-st="emlow" ${below.length ? '' : 'disabled'} title="Open Send emails with the students ${pf ? 'without credit' : `below ${pass}%`} on ${esc(it.name)} selected">✉ Email ${pf ? 'no credit' : 'below passing'} (${below.length})</button></div>${table}</div>${ltStatsHTML(c, act, it)}</div>`;
   v._list = list.map(r => r.s.id);
 }
 $('#v-stats').addEventListener('click', e => {
@@ -2212,6 +2239,7 @@ $('#v-stats').addEventListener('click', e => {
     }
     return;
   }
+  const st = e.target.closest('tr[data-stit]'); if (st) { u.stats.iid = st.dataset.stit; save(); renderStats(); scrollTo(0, 0); return; }
   const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-stats')._list);
 });
 $('#v-stats').addEventListener('change', e => {
@@ -3216,9 +3244,9 @@ function dropCheckDialog() {
 const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 /* Tags whose whole line is left out when blank: your details and the class's Special text. */
 const DROP_KEYS = [...DETAIL_KEYS, 'special'];
-const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing'];
-const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'instructor', 'officehours', 'office', 'special'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
+const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next'];
+const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special'];
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 function loadWork(t) { DB.work = t ? {tpl: t.id, title: t.title, subject: t.subject, body: t.body} : {tpl: null, title: '', subject: '', body: ''}; }
 function ensureWork() { if (!DB.work || (DB.work.tpl && !curTpl())) loadWork(DB.templates[0] || null); }
@@ -3253,12 +3281,14 @@ function stuMap(c, s, E, CG) {
     max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '',
     percent: ev && ev.pct != null ? r1(ev.pct).replace(/\.0$/, '') + '%' : '',
     course: r.pct == null ? '' : r.lt ? ltCountsTxt(c, r) : fmtPct(r.pct), letter: r.pct != null ? r.letter : '',
-    missing: r.missing.map(i => i.name).join(', ') || 'none', ...DB.me, special: (c.special || '').trim()};
+    missing: r.missing.map(i => i.name).join(', ') || 'none',
+    targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
+    ...DB.me, special: (c.special || '').trim()};
 }
-const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter']);
+const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
   return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
@@ -4419,6 +4449,8 @@ function helpDialog() {
     <li><b>Email students</b> in Send emails: pick who's missing an item, scored low, or is at risk, choose a template, and open drafts in your mail app. Nothing is sent automatically.</li>
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
+   <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs.</p>
+   <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd> or <kbd>C</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}.</p>
    <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
