@@ -286,7 +286,7 @@ details summary{cursor:pointer}
       <div class="search"><input id="stuQ" type="search" placeholder="Find student" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
       <div class="search"><input id="itemQ" type="search" placeholder="Find items" title="Find items by name or category. Separate several with commas, e.g. quiz, exam 2" autocomplete="off" spellcheck="false"><kbd>\</kbd></div>
       <div class="chips" id="catChips"></div>
-      <label class="ctl">Only missing <select id="missingSel"></select></label>
+      <span style="position:relative"><button class="btn small" id="missBtn" aria-haspopup="true" title="List only the students who still need a grade: those with a blank in the items you check (or anything missing). Handy for chasing late work.">Only missing ▾</button><div class="colsmenu" id="missMenu" hidden></div></span>
       <label class="ctl" id="droppedCtl"><input type="checkbox" id="showDropped"> Show dropped</label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
       <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
@@ -867,7 +867,7 @@ const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), missing: '', sh
 function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
-  u.sort ||= []; u.cats ||= []; u.missing ??= ''; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
+  u.sort ||= []; u.cats ||= []; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.cols ||= {cats: [], missing: false}; u.hide ||= [];
   delete u.review;   // the old Review class tab
@@ -877,14 +877,14 @@ function cui() {
 }
 function loadUI() {
   const u = cui();
-  Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), missing: u ? u.missing : '', showDropped: u ? u.showDropped : false,
+  Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), missing: u ? [...u.missing] : [], showDropped: u ? u.showDropped : false,
     sort: u ? clone(u.sort) : [], sortStale: false, act: u && u.act ? {...u.act} : {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(),
     expSel: null, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null});
   $('#stuQ').value = ''; $('#itemQ').value = S.itemQ;
 }
 function saveUI() {
   const u = cui(); if (!u) return;
-  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], missing: S.missing, showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}});
+  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], missing: [...S.missing], showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}});
   DB.ui.view = S.view; save();
 }
 
@@ -1096,7 +1096,8 @@ function computeVis() {
   let stu = c.students.filter(s => S.showDropped || !s.dropped);
   const ws = fold(S.stuQ).split(/\s+/).filter(Boolean);
   if (ws.length) stu = stu.filter(s => { const h = fold([s.first, s.last, s.username, s.email, s.orgId].join(' ')); return ws.every(w => h.includes(w)); });
-  if (S.missing) { if (itemById(c, S.missing)) stu = stu.filter(s => getG(c, s.id, S.missing) === ''); else S.missing = ''; }
+  S.missing = S.missing.filter(k => k === '*' || itemById(c, k));
+  if (S.missing.length) { const any = S.missing.includes('*'), ids = S.missing.filter(k => k !== '*'); stu = stu.filter(s => (any && S.CG.res.get(s.id).missing.length) || ids.some(id => getG(c, s.id, id) === '')); }
   S.sort = S.sort.filter(k => ['name', 'first', 'course', 'missing'].includes(k.key) || itemById(c, k.key) || (k.key.startsWith('cat:') && c.grading.cats.some(x => 'cat:' + x.id === k.key)));
   if (S.sort.length) {
     const idx = new Map(c.students.map((s, i) => [s.id, i]));
@@ -1180,8 +1181,7 @@ function renderFilterUI() {
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
   $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('') : '';
-  $('#missingSel').innerHTML = '<option value="">— off —</option>' + c.items.map(it => `<option value="${it.id}">${esc(it.name)}</option>`).join('');
-  $('#missingSel').value = S.missing;
+  $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
   $('#moveDone').checked = S.moveDone;
@@ -1260,23 +1260,24 @@ function renderColsMenu() {
         ${g.items.map(it => `<label class="colsit" data-name="${esc(fold(it.name + ' ' + it.cat))}"><input type="checkbox" data-hit="${it.id}" ${hid.has(it.id) ? '' : 'checked'}>${isCalc(it) ? '<span class="ifx">ƒ</span>' : ''}${esc(it.name)}</label>`).join('')}</div>`; }).join('') || '<div class="dim">No grade items yet.</div>'}
     <div class="dim" style="margin-top:6px">Averages and Missing are pinned next to Course. Everything here is remembered for this class.</div></div>`;
   for (const x of m.querySelectorAll('[data-mixed]')) x.indeterminate = true;
-  m._groups = groups; filterColsMenu(); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
+  m._groups = groups; filterMenu(m, '#colsQ'); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
 }
-function filterColsMenu() {
-  const m = $('#colsMenu'), toks = fold(m.querySelector('#colsQ')?.value || '').split(/\s+/).filter(Boolean);
+/* Find box in a pop-up menu: hide items (and empty groups) that don't match. */
+function filterMenu(m, q) {
+  const toks = fold(m.querySelector(q)?.value || '').split(/\s+/).filter(Boolean);
   for (const l of m.querySelectorAll('.colsit')) l.hidden = !toks.every(t => l.dataset.name.includes(t));
   for (const g of m.querySelectorAll('.colsgrp')) g.hidden = ![...g.querySelectorAll('.colsit')].some(l => !l.hidden);
 }
 /* Keep the menu on screen: shift it left if it would run past the window's right edge, and fit its height. */
-function placeColsMenu() {
-  const m = $('#colsMenu'); m.style.left = '0px';
+function placeMenu(m) {
+  m.style.left = '0px';
   const r = m.getBoundingClientRect(), over = r.right - (window.innerWidth - 8);
   if (over > 0) m.style.left = -Math.min(over, Math.max(0, r.left - 8)) + 'px';
   m.style.maxHeight = Math.max(200, window.innerHeight - m.getBoundingClientRect().top - 12) + 'px';
 }
 function toggleColsMenu(open) {
   const m = $('#colsMenu'); open ??= m.hidden;
-  if (open) { renderColsMenu(); m.hidden = false; placeColsMenu(); m.querySelector('#colsQ')?.focus(); } else { m.hidden = true; }
+  if (open) { $('#missMenu').hidden = true; renderColsMenu(); m.hidden = false; placeMenu(m); m.querySelector('#colsQ')?.focus(); } else { m.hidden = true; }
 }
 function renderGrid() {
   computeVis();
@@ -1525,7 +1526,6 @@ $('#catChips').addEventListener('click', e => {
   const k = b.dataset.cat; if (!k) S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
   renderFilterUI(); renderGrid();
 });
-$('#missingSel').addEventListener('change', e => { S.missing = e.target.value; if (S.missing) unhide(S.missing); renderFilterUI(); renderGrid(); if (S.missing) { S.act.iid = S.missing; paintActive(); selMoved(S.act.sid); } focusGrid(); });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
@@ -1539,7 +1539,7 @@ $('#colsMenu').addEventListener('change', e => {
   colsChanged();
 });
 function colsChanged() { save(); renderFilterUI(); renderGrid(); paintActive(false); renderColsMenu(); }
-$('#colsMenu').addEventListener('input', e => { if (e.target.id === 'colsQ') filterColsMenu(); });
+$('#colsMenu').addEventListener('input', e => { if (e.target.id === 'colsQ') filterMenu(m, '#colsQ'); });
 $('#colsMenu').addEventListener('click', e => {
   const b = e.target.closest('[data-cols]'); if (!b) return; e.stopPropagation();   // the menu re-renders, so the outside-click check would close it
   const c = cls(), u = cui();
@@ -1548,8 +1548,58 @@ $('#colsMenu').addEventListener('click', e => {
   colsChanged();
 });
 $('#colsMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleColsMenu(false); focusGrid(); } });
-document.addEventListener('click', e => { const m = $('#colsMenu'); if (m && !m.hidden && !e.target.closest('#colsMenu,#colsBtn')) m.hidden = true; });
-$('#clearF').addEventListener('click', () => { S.cats.clear(); S.missing = ''; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
+document.addEventListener('click', e => { for (const [m, b] of [['#colsMenu', '#colsBtn'], ['#missMenu', '#missBtn']]) { const el = $(m); if (el && !el.hidden && !e.target.closest(`${m},${b}`)) el.hidden = true; } });
+/* ---- Only missing ▾ ---- */
+/* Show only students with a blank in any checked item ('*' = anything missing that counts toward the course grade, the Missing count). */
+function missLabel(c) {
+  const ids = S.missing; if (!ids.length) return 'Only missing ▾';
+  const one = ids.length === 1 ? (ids[0] === '*' ? 'anything' : itemById(c, ids[0])?.name || '') : plural(ids.length, 'item');
+  return `<span class="warn">Missing: ${esc(one)}</span> ▾`;
+}
+function renderMissMenu() {
+  const c = cls(), m = $('#missMenu'); if (!c || !m) return;
+  const on = new Set(S.missing), act = c.students.filter(s => !s.dropped), CG = S.CG || computeCourse(c);
+  const groups = []; for (const it of c.items) { let g = groups.find(x => x.cat === it.cat); if (!g) groups.push(g = {cat: it.cat, items: []}); g.items.push(it); }
+  const blanks = it => act.filter(s => getG(c, s.id, it.id) === '').length, anyN = act.filter(s => CG.res.get(s.id).missing.length).length;
+  const q = m.querySelector('#missQ')?.value || '', box = m.querySelector('.colslist'), top = box ? box.scrollTop : 0;
+  m.innerHTML = `<div class="row" style="gap:6px;margin-bottom:4px"><input type="search" id="missQ" placeholder="Find item" value="${esc(q)}" autocomplete="off" style="flex:1;min-width:0;padding:4px 8px">
+      <button class="btn small" data-miss="clear" ${on.size ? '' : 'disabled'} title="Show every student again">Clear</button></div>
+    <div class="dim" style="margin:0 0 6px">List only the students who still need a grade: a blank in any checked item (EX isn't blank). The number is how many students have a blank there.</div>
+    <div class="colslist">
+    <label title="Students with any blank that counts as 0 in the course grade (the same as the Missing count): given items only, not EX, dropped items or exams with a retest score"><input type="checkbox" data-mall ${on.has('*') ? 'checked' : ''}><b>Anything missing</b> <span class="dim">${anyN}</span></label>
+    <h4>Grade items</h4>
+    ${groups.map((g, gi) => { const n = g.items.filter(it => on.has(it.id)).length;
+      return `<div class="colsgrp"><label class="colscat" title="Check every ${esc(g.cat || 'uncategorized')} item"><input type="checkbox" data-mcat="${gi}" ${n === g.items.length ? 'checked' : ''} ${n && n < g.items.length ? 'data-mixed' : ''}><b>${esc(g.cat || 'No category')}</b></label>
+        ${g.items.map(it => { const b = blanks(it); return `<label class="colsit" data-name="${esc(fold(it.name + ' ' + it.cat))}" title="${plural(b, 'student')} with a blank in ${esc(it.name)}"><input type="checkbox" data-mit="${it.id}" ${on.has(it.id) ? 'checked' : ''}>${isCalc(it) ? '<span class="ifx">ƒ</span>' : ''}${esc(it.name)} <span class="dim">${b || ''}</span></label>`; }).join('')}</div>`; }).join('') || '<div class="dim">No grade items yet.</div>'}
+    </div>`;
+  for (const x of m.querySelectorAll('[data-mixed]')) x.indeterminate = true;
+  m._groups = groups; filterMenu(m, '#missQ'); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
+}
+function toggleMissMenu(open) {
+  const m = $('#missMenu'); open ??= m.hidden;
+  if (open) { $('#colsMenu').hidden = true; renderMissMenu(); m.hidden = false; placeMenu(m); m.querySelector('#missQ')?.focus(); } else m.hidden = true;
+}
+/* After the Only missing choice changes; a single newly checked item becomes the selected column. */
+function missChanged(added) {
+  const c = cls();
+  if (added.length === 1 && added[0] !== '*') { unhide(added[0]); S.act.iid = added[0]; }
+  renderFilterUI(); renderGrid(); paintActive(); if (added.length === 1) selMoved(S.act.sid);
+  if (!$('#missMenu').hidden) renderMissMenu();
+}
+$('#missBtn').addEventListener('click', e => { e.stopPropagation(); toggleMissMenu(); });
+$('#missMenu').addEventListener('change', e => {
+  const t = e.target, on = new Set(S.missing), before = new Set(on);
+  if (t.hasAttribute('data-mall')) t.checked ? on.add('*') : on.delete('*');
+  else if (t.dataset.mit) t.checked ? on.add(t.dataset.mit) : on.delete(t.dataset.mit);
+  else if (t.dataset.mcat) for (const it of $('#missMenu')._groups[+t.dataset.mcat].items) t.checked ? on.add(it.id) : on.delete(it.id);
+  else return;
+  S.missing = [...on]; missChanged([...on].filter(k => !before.has(k)));
+});
+$('#missMenu').addEventListener('input', e => { if (e.target.id === 'missQ') filterMenu($('#missMenu'), '#missQ'); });
+$('#missMenu').addEventListener('click', e => { const b = e.target.closest('[data-miss]'); if (!b) return; e.stopPropagation(); S.missing = []; missChanged([]); });
+$('#missMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleMissMenu(false); focusGrid(); } });
+
+$('#clearF').addEventListener('click', () => { S.cats.clear(); S.missing = []; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
 $('#resortBtn').addEventListener('click', resort);
 $('#statusbar').addEventListener('click', e => {
   const a = e.target.closest('[data-sb]')?.dataset.sb; if (!a) return;
