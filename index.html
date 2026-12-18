@@ -431,6 +431,12 @@ function nameNear(a, b) {
 const TPL_VERSION = 3;
 /* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
 const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
+const RETEST_OLD = {};
+const RETEST_AT = {
+  'st-4': ['talk about what might help on the next one.', 'If a retest is available, you can sign up here: {retest}'],
+  'st-5': ['reviewing the feedback on returned work.', 'If a retest could help, you can sign up here: {retest}'],
+  'st-13': ['so it can only help.', 'To sign up for the retest, use this link: {retest}'],
+  'st-18': ['can make a real difference.', 'To sign up for a retest, use this link: {retest}']};
 const STARTERS = [
   {id: 'st-1', title: 'Missing work', subject: '{class}: {item} not received yet', body: 'Hi {first},\n\nI don\'t have a grade recorded for {item} yet. If you\'ve already turned it in, please let me know so I can check on it. If not, please turn it in as soon as you can, or reach out if something is making that difficult.\n\nBest regards,\n{instructor}'},
   {id: 'st-2', title: 'Several missing items', subject: '{class}: a few items to catch up on', body: 'Hi {first},\n\nI wanted to check in because a few items don\'t have a grade recorded yet: {missing}.\n\nCatching up on these can make a real difference in your course grade. If it would help to talk through a plan, I\'m happy to meet.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
@@ -450,7 +456,13 @@ const STARTERS = [
   {id: 'st-16', title: 'Last call on missing work', subject: '{class}: last chance to turn in missing work', body: 'Hi {first},\n\nThis is a reminder that the window for turning in missing work is closing soon. These items don\'t have a grade recorded yet: {missing}.\n\nIf something is keeping you from finishing them, please let me know so we can talk about it.\n\nBest regards,\n{instructor}'},
   {id: 'st-18', title: 'At risk check-in', subject: '{class}: checking in on your progress', body: 'Hi {first},\n\nI\'m checking in because, based on your grades so far, I\'m concerned about how things are going in {class}. There is still time to turn this around, and I\'d like to help.\n\nYour grades so far: {scores}\n\nWhat I\'m seeing: {why}\n\nThe best next step is to come to office hours or reply to this email so we can make a plan together. Turning in missing work, a resubmission or a retest (where the course allows one) can make a real difference.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
-].map(t => ({...t, body: addSpecial(t.body)}));
+].map(t => { if (RETEST_AT[t.id]) RETEST_OLD[t.id] = addSpecial(t.body); return {...t, body: addRetest(t.id, addSpecial(t.body))}; });
+/* {retest}: the class's retest sign-up link, in its own paragraph after the sentence about help or retests (the line is left out when
+   there's no link). RETEST_OLD keeps each starter's text from before, so unedited saved copies can be updated once (see migrate). */
+function addRetest(id, b) {
+  const at = RETEST_AT[id]; if (!at || /\{retest\}/i.test(b) || !b.includes(at[0])) return b;
+  return b.replace(at[0], at[0] + '\n\n' + at[1]);
+}
 function fixTemplates(d) {
   if ((d.tplVersion || 0) >= TPL_VERSION && d.templates.length) return;
   for (const st of STARTERS) if (!d.templates.some(t => t.id === st.id) && !d.removedStarters.includes(st.id)) d.templates.push(clone(st));
@@ -460,7 +472,7 @@ function fixTemplates(d) {
 /* ================= Storage ================= */
 let LOAD_PROBLEM = null, SAVE_BLOCKED = false, BANNER_OFF = false;
 function blankDB() {
-  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0,
+  return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0, tplRetest: 0,
     work: null, me: {instructor: '', officehours: '', office: ''}, ui: {view: 'grades', cls: {}}, hist: {}};
 }
 function defGrading(c) {
@@ -513,6 +525,12 @@ function migrate(d) {
   fixTemplates(d);
   // once: put {special} above "Office hours:" in every saved template and the draft (removing it later is respected)
   if (!d.tplSpecial) { for (const t of d.templates) t.body = addSpecial(t.body || ''); if (d.work && d.work.body) d.work.body = addSpecial(d.work.body); d.tplSpecial = 1; }
+  // once: starters saved before {retest} existed get its line, unless they've been edited (and the draft, if it's such a starter)
+  if (!d.tplRetest) {
+    for (const t of d.templates) if (RETEST_OLD[t.id] && t.body === RETEST_OLD[t.id]) t.body = addRetest(t.id, t.body);
+    if (d.work && RETEST_OLD[d.work.tpl] && d.work.body === RETEST_OLD[d.work.tpl]) d.work.body = addRetest(d.work.tpl, d.work.body);
+    d.tplRetest = 1;
+  }
   if (!d.classes.find(c => c.id === d.cur)) d.cur = d.classes[0]?.id || null;
   return d;
 }
@@ -3222,7 +3240,7 @@ function handoutCardHTML(c) {
     <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
       <label class="ctl">Title <input type="text" data-ho="title" value="${esc(H.title)}" placeholder="${esc(c.name)}: Learning targets checklist" style="width:330px"></label>
       <label class="ctl">Term <input type="text" data-ho="term" value="${esc(H.term)}" placeholder="e.g. Fall 2026" style="width:130px"></label>
-      <label class="ctl" title="Shown with a QR code, which the app draws itself (nothing is sent anywhere).">Retest sign-up link <input type="url" data-ho="link" value="${esc(H.link)}" placeholder="https://…" style="width:300px"></label>
+      <label class="ctl" title="Shown with a QR code, which the app draws itself (nothing is sent anywhere). Emails can use it as {retest}.">Retest sign-up link <input type="url" data-ho="link" value="${esc(H.link)}" placeholder="https://…" style="width:300px"></label>
       ${H.link ? `<span title="QR code for ${esc(H.link)}" style="display:inline-block;width:64px;height:64px">${qrSVG(H.link)}</span>` : ''}
     </div>
     <h3>Progress grid labels</h3>
@@ -4185,10 +4203,10 @@ function dropCheckDialog() {
 /* ================= Send emails ================= */
 const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 /* Tags whose whole line is left out when blank: your details and the class's Special text. */
-const DROP_KEYS = [...DETAIL_KEYS, 'special'];
+const DROP_KEYS = [...DETAIL_KEYS, 'special', 'retest'];
 const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'scores', 'why'];
-const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
+const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special', 'retest'];
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', retest: 'the retest sign-up link from Set up class → Progress tracker (its line is left out when there\'s none)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 function loadWork(t) { DB.work = t ? {tpl: t.id, title: t.title, subject: t.subject, body: t.body} : {tpl: null, title: '', subject: '', body: ''}; }
 function ensureWork() { if (!DB.work || (DB.work.tpl && !curTpl())) loadWork(DB.templates[0] || null); }
@@ -4234,12 +4252,12 @@ function stuMap(c, s, E, CG) {
     missing: r.missing.map(i => i.name).join(', ') || 'none',
     scores: stuScores(c, r), why: whyLines(r).map(x => '\n- ' + x).join(''),
     targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
-    ...DB.me, special: (c.special || '').trim()};
+    ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
 }
 const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
   return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
