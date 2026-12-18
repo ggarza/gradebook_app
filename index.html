@@ -109,7 +109,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .grid td.cell.text{text-align:left;color:#cdd3de}
 .grid td.cell.pf{text-align:center;font-weight:700}
 .grid td.cell.ex{color:var(--muted);font-style:italic}
-.grid td.cell.calc{cursor:default;font-style:italic}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
+.grid td.cell.calc{cursor:default;font-style:italic}.grid td.cell.locked{cursor:default;color:var(--muted)}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
 .grid td.changed{background:var(--chg)}
 .grid td.over{color:var(--amber);font-weight:700}
 .grid td.unexp::after{content:"";position:absolute;top:5px;left:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
@@ -340,6 +340,9 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /* Formula columns: compiled formulas and values are cached per class until the data changes (FGEN goes up). */
 let FGEN = 0; const FC = new WeakMap();
 function isCalc(it) { return !!it && typeof it.formula === 'string'; }
+/* Read only: a column that only imports change (e.g. WeBWorK scores from Brightspace); typing, Delete and the credit keys are refused. */
+const isLocked = it => !!it && !!it.lock && !isCalc(it);
+const lockMsg = it => toast(`${it.name} is read only: its scores come from imports. Turn off Read only in the item (double-click its header) to type in it.`, {warn: true});
 /* Credit / no credit items are points items out of 1 (pf: true): 1 = credit (✓), 0 = attempted, no credit (✗), blank = not attempted. */
 function isPF(it) { return !!it && it.pf === true; }
 /* Learning targets (see that section): parts, default groups, and the key a target is stored under (its code, case ignored). Up here because loading saved data uses them. */
@@ -476,7 +479,8 @@ function fixClass(c) {
   for (const it of c.items) {
     if (it.pf) { if (isCalc(it)) delete it.pf; else { it.pf = true; it.type = 'num'; it.max = 1; it.retestOf = null; } }
     if (!isPF(it)) { delete it.lt; delete it.part; }
-    if (isCalc(it)) { it.counts = !!it.counts && it.type === 'num'; it.export = !!it.export && it.type === 'num'; it.retestOf = null; continue; }
+    if (isCalc(it)) { it.counts = !!it.counts && it.type === 'num'; it.export = !!it.export && it.type === 'num'; it.retestOf = null; delete it.lock; delete it.noExp; continue; }
+    if (it.lock !== true) delete it.lock; if (it.noExp !== true) delete it.noExp;
     it.retestOf ??= null; if (!it.retestOf) continue;
     const o = c.items.find(x => x.id === it.retestOf);
     if (it.type !== 'num' || (o && (o === it || o.type !== 'num' || o.retestOf || isCalc(o)))) it.retestOf = null;
@@ -1048,13 +1052,22 @@ function courseTxt(c, r) {
   if (r.lt) return r.lt.letter ? `${r.letter} so far (${ltCountsTxt(c, r)})` : '—';
   return r.pct == null ? '—' : `${fmtPct(r.pct)} ${r.letter}`;
 }
-/* Clear the target chips or part toggle if they'd hide this item. */
+/* A target formula: a formula column that uses only the parts of one learning target, like [L1 Worksheet] * [L1 Exam]. Returns the target's code. */
+function ltFxOf(c, it) {
+  if (!isCalc(it)) return '';
+  const F = fstate(c).f.get(it.id); if (!F || !F.refs.size || F.course) return '';
+  const codes = new Set([...F.refs].map(id => { const x = itemById(c, id); return isPF(x) && x.lt ? ltKey(x.lt) : null; }));
+  return codes.size === 1 && !codes.has(null) ? [...codes][0] : '';
+}
+/* Clear the target chips, part toggle or Hide target formulas if they'd hide this item. */
 function ltReveal(it) {
+  const c = cls(); if (c && cui()?.hideLtFx && ltFxOf(c, it)) cui().hideLtFx = false;
   if (S.lts.size && !(isPF(it) && it.lt && S.lts.has(ltKey(it.lt)))) S.lts.clear();
   if (S.part && isPF(it) && it.lt && it.part !== S.part) S.part = '';
 }
 /* Protect credit (on by default): taking away a ✓ that wasn't entered since the app was opened asks first. Calls go() if it may go ahead. */
 function creditGuard(c, sid, it, v, go) {
+  if (isLocked(it)) return lockMsg(it);
   const old = getG(c, sid, it.id), k = sid + '|' + it.id;
   if (!isPF(it) || old !== '1' || v === '1' || c.grading.lt.protect === false || (S.orig.has(k) && S.orig.get(k) !== '1')) return go();
   const s = stuById(c, sid);
@@ -1312,6 +1325,7 @@ function computeVis() {
   // learning-target chips show only those targets' parts; the part toggle applies to target items only
   if (S.lts.size) items = items.filter(it => isPF(it) && it.lt && S.lts.has(ltKey(it.lt)));
   if (S.part) items = items.filter(it => !isPF(it) || !it.lt || it.part === S.part);
+  if (cui()?.hideLtFx) items = items.filter(it => !ltFxOf(c, it));
   const toks = S.itemQ.split(',').map(t => fold(t)).filter(Boolean);
   if (toks.length) items = items.filter(it => { const n = fold(it.name + ' ' + it.cat); return toks.some(t => t.split(/\s+/).every(w => n.includes(w))); });
   let stu = c.students.filter(s => S.showDropped || !s.dropped);
@@ -1353,15 +1367,16 @@ function arrowFor(key) {
 }
 function thItem(c, it) {
   const st = itemStats(c, it);
-  const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (isPF(it) ? 'credit' : it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
+  const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : isLocked(it) ? '<span class="ifx" title="Read only">🔒</span>' : '') + (isPF(it) ? 'credit' : it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
   return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${isPF(it) ? ` (credit / no credit${it.lt ? `; ${esc(ltPartLabel(it).toLowerCase())} of learning target ${esc(it.lt)}${ltGroupOf(c, it.lt) ? ', ' + esc(ltGroupOf(c, it.lt)) : ''}` : ''})` : it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? (isPF(it) ? ', ' + fmtPct(st.mean) + ' with credit' : ', class average ' + fmtPct(st.mean)) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
-  let cl = 'cell ' + it.type + (isCalc(it) ? ' calc' : ''); const tips = [];
+  let cl = 'cell ' + it.type + (isCalc(it) ? ' calc' : isLocked(it) ? ' locked' : ''); const tips = [];
+  if (isLocked(it)) tips.push('Read only: changed by imports');
   if (isCalc(it)) tips.push(fError(c, it) ? `Formula problem: ${fError(c, it)}` : `Calculated: ${it.formula}`);
   if (S.orig.has(k) && S.orig.get(k) !== v) cl += ' changed';
-  if (getMod(c, s.id, it.id) > (it.exportedAt || 0)) cl += ' unexp';
+  if (!it.noExp && getMod(c, s.id, it.id) > (it.exportedAt || 0)) cl += ' unexp';
   if (v === 'EX') { cl += ' ex'; tips.push('Excused: left out of averages'); }
   // scores are colored like the Course column: by the class's letter cutoffs, passing grade and Watch margin
   if (it.type === 'num' && isScore(v) && +it.max > 0) cl += ' ' + gradeCls(c, +v / +it.max * 100);
@@ -1599,6 +1614,7 @@ function startEdit(initial) {
   const td = activeTd(); const c = cls(); if (!td || !c) return;
   const it = itemById(c, S.act.iid), sid = S.act.sid;
   if (isCalc(it)) { toast(`${it.name} is calculated by its formula. Double-click its header to edit the formula.`); return; }
+  if (isLocked(it)) return lockMsg(it);
   const cur = getG(c, sid, it.id);
   S.editing = {sid, iid: it.id};
   td.classList.add('editing'); td.innerHTML = `<input class="cellin" type="text" ${it.type === 'num' ? 'inputmode="decimal"' : ''} spellcheck="${it.type === 'text'}">`;
@@ -1657,6 +1673,7 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
 function pushUndo(entry) { S.undo.push(entry); if (S.undo.length > 500) S.undo.shift(); S.redo = []; }
 function setGrade(sid, iid, v, rec = true) {
   const c = cls(); if (isCalc(itemById(c, iid))) return false;
+  if (isLocked(itemById(c, iid))) { lockMsg(itemById(c, iid)); return false; }
   const old = getG(c, sid, iid);
   if (old === String(v)) return false;
   const oldMod = getMod(c, sid, iid), t = Date.now(), k = sid + '|' + iid;
@@ -1775,7 +1792,9 @@ function renderLtChips(c) {
   if (!T.length) { S.part = ''; return; }
   const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
   const inG = g => T.filter(t => t.group === g), allOn = g => inG(g).every(t => S.lts.has(ltKey(t.code)));
+  const nFx = c.items.filter(it => ltFxOf(c, it)).length;
   box.innerHTML = `<span class="seg" title="Show the worksheets, the exams, or both (learning-target items only)">${[['', 'Both'], ['worksheet', 'Worksheet'], ['exam', 'Exam']].map(([v, l]) => `<button type="button" data-ltpart="${v}" class="${S.part === v ? 'on' : ''}">${l}</button>`).join('')}</span>
+    ${nFx ? `<label class="ctl" title="Hide the formula columns that each work out one target from its parts, like L1 Formula (${plural(nFx, 'column')}). Other formula columns stay. Remembered for this class."><input type="checkbox" id="ltHideFx" ${cui().hideLtFx ? 'checked' : ''}> Hide target formulas</label>` : ''}
     <button class="chip ${S.lts.size ? '' : 'on'}" data-ltc="" title="Show every learning target (and the other items)">All targets</button>
     ${groups.map(g => `<button class="chip grp ${allOn(g) ? 'on' : ''}" data-ltgrp="${esc(g)}" title="Show only the ${esc(g || 'ungrouped')} targets (click again to remove them)">${esc(g || 'No group')}</button>${inG(g).map(t => `<button class="chip ${S.lts.has(ltKey(t.code)) ? 'on' : ''}" data-ltc="${esc(ltKey(t.code))}" title="${esc(ltTitle(t))}: ${esc(t.items.map(it => it.name).join(', '))}. Click more targets to add them.">${esc(t.code)}</button>`).join('')}`).join('')}`;
 }
@@ -1789,6 +1808,7 @@ $('#ltChips').addEventListener('click', e => {
 });
 function setProtect(on) { const c = cls(); if (!c) return; c.grading.lt.protect = on; save(); renderLtChips(c); renderCaution(); focusGrid(); if (on) toast('Protect credit is on again'); }
 $('#ltProtect').addEventListener('change', e => setProtect(e.target.checked));
+$('#ltChips').addEventListener('change', e => { if (e.target.id !== 'ltHideFx') return; cui().hideLtFx = e.target.checked; save(); renderGrid(); focusGrid(); });
 $('#protectOn').addEventListener('click', () => setProtect(true));
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
@@ -2496,7 +2516,7 @@ function renderSetup() {
     return `<tr data-id="${it.id}"><td><input type="checkbox" data-isel ${S.itemSel.has(it.id) ? 'checked' : ''} aria-label="Select ${esc(it.name)}"></td><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
       <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}${fx.out.has(it.id) ? ` <span class="dim" style="font-size:12px">counts through ${esc(fx.out.get(it.id).map(x => x.name).join(', '))}</span>` : ''}${isCalc(it) ? `<div class="dim" style="font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:normal" title="${esc(it.formula)}">= ${esc(it.formula.length > 70 ? it.formula.slice(0, 70) + '…' : it.formula)}</div>${fError(c, it) ? `<div class="bad" style="font-size:12px">${esc(fError(c, it))}</div>` : ''}` : ''}</td><td>${catCell}${noCatWarn(c, it) ? '<div class="warn" style="font-size:12px" title="With weights set, only items in a weighted category count. Choose a category to count it.">doesn\'t count</div>' : ''}</td><td>${isCalc(it) ? `<span title="${it.counts ? 'Counts toward the course grade' : 'Shown only; doesn\'t count'}">ƒ Formula${it.counts ? '' : ' <span class="dim">(shown)</span>'}</span>` : it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
       <td class="r">${st.n}/${st.total}${st.mean != null ? ' · ' + fmtPct(st.mean) : ''}</td>
-      <td>${isCalc(it) && !it.export ? '<span class="dim">not exported</span>' : it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
+      <td>${(isCalc(it) ? !it.export : it.noExp) ? '<span class="dim">not exported</span>' : it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
       <td class="r"><button class="btn small" data-act="edit">Edit</button></td></tr>`;
   }).join('');
   const stuRows = c.students.map(s => `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><td><b>${fullName(s)}</b></td><td>${esc(dispUser(s))}</td><td>${esc(s.orgId || '')}</td><td>${esc(s.email || '')}</td>
@@ -2851,6 +2871,10 @@ function itemDialog(id) {
    </div>
    <label class="field" id="f-rtw"><span>Retest of</span><select id="f-rt" ${hasRetests ? 'disabled' : ''}><option value="">None (counts on its own)</option>${origs.map(x => `<option value="${x.id}" ${it && it.retestOf === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
      <div class="dim" style="font-size:12px">${hasRetests ? `${esc(c.items.filter(x => x.retestOf === it.id).map(x => x.name).join(', '))} ${c.items.filter(x => x.retestOf === it.id).length === 1 ? 'is a retest' : 'are retests'} of this item, so it can't be a retest itself.` : 'Both scores are kept; the course grade uses the better one (as a percentage). A blank retest is never missing. The retest takes the original\'s category.'}</div></label>
+   <div class="row" style="gap:18px;margin:4px 0 6px">
+    <label title="Typing, Delete and the credit keys are refused in this column. Imports, Undo and History still change it. For scores that come from elsewhere, like WeBWorK."><input type="checkbox" id="f-lock" ${it?.lock ? 'checked' : ''}> Read only (changed by imports)</label>
+    <label title="Leave this item out of Brightspace export files. It still counts in the app."><input type="checkbox" id="f-noexp" ${it?.noExp ? 'checked' : ''}> Don't export to Brightspace</label>
+   </div>
    ${it ? '' : `<label class="row" style="margin:4px 0 6px"><input type="checkbox" id="f-series"> Add a numbered series: <span class="muted">Name 1 … Name</span><input type="number" id="f-to" min="2" max="60" value="10" style="width:70px"></label>`}
    ${it ? `<div class="note">${it.bsHeader ? `Linked to the Brightspace column <code>${esc(it.bsHeader)}</code>. Exports use that exact header, even if you rename the item here. <button class="btn small ghost" id="f-unlink">Unlink</button>` : `Not linked to a Brightspace column yet. Export will use <code>${esc(exportHeader(it))}</code>.`}</div>` : ''}`;
   return openDialog({title: it ? 'Edit grade item' : 'Add grade item', body,
@@ -2860,7 +2884,7 @@ function itemDialog(id) {
       {label: it ? 'Save' : 'Add', primary: true, onClick: d => {
         const name = $('#f-name', d).value.trim(); if (!name) { toast('Give the item a name', {warn: true}); return false; }
         const ftype = $('input[name=f-type]:checked', d).value, pf = ftype === 'pf', type = pf ? 'num' : ftype;
-        const max = pf ? 1 : +$('#f-max', d).value;
+        const max = pf ? 1 : +$('#f-max', d).value, lock = $('#f-lock', d).checked, noExp = $('#f-noexp', d).checked;
         if (type === 'num' && !(max > 0)) { toast('“Out of” must be more than 0', {warn: true}); return false; }
         let catIn = $('#f-cat', d).value.trim(); const noCat = $('#f-nocat', d).checked;
         const rt = type === 'num' && !pf && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
@@ -2876,12 +2900,13 @@ function itemDialog(id) {
           if (it.name !== name) renameRefs(c, it.name, name);
           it.name = name; it.cat = catOf(name); if (!hasGrades) { it.type = type; if (pf) it.pf = true; else delete it.pf; } if (isPF(it)) { it.max = 1; const l = ltOf(name); it.lt = l.code; it.part = l.code ? l.part : ''; } else { delete it.lt; delete it.part; if (it.type === 'num') it.max = max; }
           if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
+          if (lock) it.lock = true; else delete it.lock; if (noExp) { it.noExp = true; S.expSel?.delete(it.id); } else delete it.noExp;
         } else {
           const series = $('#f-series', d)?.checked; const to = Math.min(60, Math.max(2, +$('#f-to', d).value || 2));
           const names = series ? Array.from({length: to}, (_, i) => `${name} ${i + 1}`) : [name];
           const dup = names.find(n => c.items.some(x => normN(x.name) === normN(n)));
           if (dup) { toast(`There's already an item named “${dup}”`, {warn: true}); return false; }
-          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, ...(pf ? {pf: true, lt: ltOf(n).code, part: ltOf(n).code ? ltOf(n).part : ''} : {}), max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
+          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, ...(pf ? {pf: true, lt: ltOf(n).code, part: ltOf(n).code ? ltOf(n).part : ''} : {}), max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now(), ...(lock ? {lock: true} : {}), ...(noExp ? {noExp: true} : {})});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
         if (!rtOrig && noCat && type === 'num' && weighted(c).length) toast(`${name} has no category, so it won't count toward the course grade. Choose a category to count it.`, {warn: true});
@@ -3998,7 +4023,7 @@ function expState(inDialog = false) { const u = cui(); const k = inDialog ? 'exp
 function lastEdited(c, it) { let m = 0; for (const s of c.students) { const t = getMod(c, s.id, it.id); if (t > m) m = t; } return m; }
 function expStatusOf(c, it) { return !it.exportedAt ? 'never' : unexportedCount(c, it) ? 'changed' : 'current'; }
 /* Items that can be exported: every item except formula columns not marked for export. */
-const expItems = c => c.items.filter(it => !isCalc(it) || (it.export && it.type === 'num'));
+const expItems = c => c.items.filter(it => isCalc(it) ? it.export && it.type === 'num' : !it.noExp);
 function renderExportCard(c, inDialog = false) {
   const EI = expItems(c);
   if (!EI.length) return `<div class="card full"><h2>Export for Brightspace</h2><p class="sub">This class has no grade items yet.</p></div>`;
