@@ -1152,7 +1152,7 @@ function cui() {
   const u = DB.ui.cls[c.id] ||= {};
   u.sort ||= []; u.cats ||= []; u.lts ||= []; u.part ||= ''; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
-  u.cols ||= {cats: [], missing: false}; u.hide ||= [];
+  u.cols ||= {cats: [], missing: false}; u.cols.lt ||= []; u.hide ||= [];
   delete u.review;   // the old Review class tab
   u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false;
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
@@ -1388,7 +1388,7 @@ function computeVis() {
   if (ws.length) stu = stu.filter(s => { const h = fold([s.first, s.last, s.username, s.email, s.orgId].join(' ')); return ws.every(w => h.includes(w)); });
   S.missing = S.missing.filter(k => k === '*' || itemById(c, k));
   if (S.missing.length) { const any = S.missing.includes('*'), ids = S.missing.filter(k => k !== '*'); stu = stu.filter(s => (any && S.CG.res.get(s.id).missing.length) || ids.some(id => getG(c, s.id, id) === '')); }
-  S.sort = S.sort.filter(k => ['name', 'first', 'course', 'missing'].includes(k.key) || itemById(c, k.key) || (k.key.startsWith('cat:') && c.grading.cats.some(x => 'cat:' + x.id === k.key)));
+  S.sort = S.sort.filter(k => ['name', 'first', 'course', 'missing'].includes(k.key) || itemById(c, k.key) || (k.key.startsWith('ltg:') && ltGrpCols(c).includes(decodeURIComponent(k.key.slice(4)))) || (k.key.startsWith('cat:') && c.grading.cats.some(x => 'cat:' + x.id === k.key)));
   if (S.sort.length) {
     const idx = new Map(c.students.map((s, i) => [s.id, i]));
     stu.sort((a, b) => { for (const k of S.sort) { const r = cmpBy(c, k.key, a, b, items) * k.dir; if (r) return r; } return idx.get(a.id) - idx.get(b.id); });
@@ -1413,6 +1413,7 @@ function cmpBy(c, key, a, b, items) {
   if (key === 'first') return cmpFirst(a, b);
   if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
   if (key === 'missing') return S.CG.res.get(a.id).missing.length - S.CG.res.get(b.id).missing.length;
+  if (key.startsWith('ltg:')) { const g = decodeURIComponent(key.slice(4)); return ltGrpPct(S.CG.res.get(a.id), g) - ltGrpPct(S.CG.res.get(b.id), g); }
   if (key.startsWith('cat:')) { const k = c.grading.cats.find(x => 'cat:' + x.id === key); const x = catResult(c, a.id, S.CG.giv, k).pct, y = catResult(c, b.id, S.CG.giv, k).pct; return (x ?? -1) - (y ?? -1); }
   const it = itemById(c, key); const x = getG(c, a.id, key), y = getG(c, b.id, key);
   if (it.type === 'num') return (numVal(x) - numVal(y)) || 0;
@@ -1537,21 +1538,33 @@ const W_X = 84;
 /* Categories that have an average to show: any with a points item, except, in a learning-targets class, ones made only of
    credit / no credit items (worksheets and exams are marks there, not scores to average). */
 const avgCats = c => c.grading.cats.filter(k => { const its = c.items.filter(it => it.type === 'num' && it.cat === k.name); return its.length && !(c.grading.style === 'targets' && its.every(isPF)); });
-/* The optional columns that are on, in Columns-menu order: one per chosen category (same number the course grade uses), then Missing. */
+/* Learning-target groups that can have a column (a targets class, groups with targets). */
+const ltGrpCols = c => c.grading.style !== 'targets' ? [] : c.grading.lt.groups.filter(g => ltTargets(c).some(t => t.group === g));
+/* Share of a group's given targets the student has met, -1 when none is given yet (for sorting). Given = any student has a mark. */
+const ltGrpPct = (r, g) => { const k = r?.lt?.cnt[g]; return k && k.offered ? k.met / k.offered * 100 : -1; };
+/* The optional columns that are on, in Columns-menu order: one per chosen category (same number the course grade uses), one per
+   chosen learning-target group, then Missing. */
 function extraCols(c) {
   const u = cui(); if (!u) return [];
   const on = new Set(u.cols.cats);
   const cols = avgCats(c).filter(k => on.has(k.id)).map(k => ({key: 'cat:' + k.id, k}));
+  for (const g of ltGrpCols(c)) if (u.cols.lt.includes(g)) cols.push({key: 'ltg:' + encodeURIComponent(g), g});
   if (u.cols.missing) cols.push({key: 'missing'});
   return cols;
 }
 function xcHead(c, x) {
+  if (x.g != null) return {label: x.g, meta: 'met / given', tip: `${x.g} learning targets met, out of those given so far (a target is given once any student has a mark on it). The color is that share. Click to sort.`};
   if (x.key === 'missing') return {label: 'Missing', meta: 'count as 0', tip: 'Items with a blank that counts as 0 (EX, dropped items and exams with a retest score don\'t count). Click to sort.'};
   const k = x.k, w = +k.weight;
   return {label: k.name, meta: w ? `${w}%${+k.drop ? ` · drop ${k.drop}` : ''}` : 'not weighted', tip: `${k.name} average, the same number the course grade uses (${k.mode === 'points' ? 'total points' : 'equal weight per item'}${+k.drop ? `, lowest ${k.drop} dropped` : ''}, retests count when higher, EX left out, blanks count as 0 once anyone has a score)${w ? '' : '. This category has no weight, so it isn\'t part of the course grade'}. Click to sort.`};
 }
 /* One optional cell: its value, color and a tooltip listing the items behind it. */
 function xcCell(c, s, x, r) {
+  if (x.g != null) {
+    const k = r.lt?.cnt[x.g]; if (!k || !k.offered) return {txt: '', cls: '', tip: `No ${x.g} targets given yet`};
+    const pct = k.met / k.offered * 100;
+    return {txt: `${k.met}/${k.offered}`, cls: gradeCls(c, pct), tip: `${x.g}: ${k.met} of ${plural(k.offered, 'given target')} met (${k.total} in all)${colorWhy(c, pct)}${k.unmet.length ? '\nNot met: ' + k.unmet.map(ltLine).join('\n') : ''}`};
+  }
   if (x.key === 'missing') { const n = r.missing.length; return {txt: n ? String(n) : '', cls: n ? 'warn' : '', tip: n ? 'Missing: ' + r.missing.map(it => it.name).join(', ') : 'Nothing missing'}; }
   const cr = catResult(c, s.id, S.CG.giv, x.k);
   const tip = cr.rows.length ? cr.rows.map(rw => `${rw.it.name}: ${rw.v === '' ? 'missing (0)' : rw.v + '/' + rw.from.max}${rw.from !== rw.it ? ` (${rw.from.name})` : ''}${cr.dropped.has(rw.it.id) ? ' (dropped)' : ''}`).join('\n') : 'No graded items yet';
@@ -1568,15 +1581,16 @@ function renderColsMenu() {
   const hid = hiddenIds(c), groups = []; for (const it of c.items) { let g = groups.find(x => x.cat === it.cat); if (!g) groups.push(g = {cat: it.cat, items: []}); g.items.push(it); }
   const q = m.querySelector('#colsQ')?.value || '', box = m.querySelector('.colslist'), top = box ? box.scrollTop : 0;
   m.innerHTML = `<div class="row" style="gap:6px;margin-bottom:6px"><input type="search" id="colsQ" placeholder="Find column" value="${esc(q)}" autocomplete="off" style="flex:1;min-width:0;padding:4px 8px">
-      <button class="btn small" data-cols="show" title="Show every grade item column">Show all</button><button class="btn small" data-cols="hide" title="Hide every grade item column, category average and the Missing count">Hide all</button></div>
+      <button class="btn small" data-cols="show" title="Show every grade item column">Show all</button><button class="btn small" data-cols="hide" title="Hide every grade item column, category average, learning-target count and the Missing count">Hide all</button></div>
     <div class="colslist">
     <h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
+    ${ltGrpCols(c).length ? `<h4>Learning targets <span class="dim" style="font-weight:400">met / given</span></h4>${ltGrpCols(c).map((g, i) => `<label><input type="checkbox" data-xlt="${i}" ${u.cols.lt.includes(g) ? 'checked' : ''}>${esc(g)}</label>`).join('')}` : ''}
     <h4>Other</h4><label><input type="checkbox" data-xmiss ${u.cols.missing ? 'checked' : ''}>Missing count</label>
     <h4>Grade items <span class="dim" style="font-weight:400">${c.items.length - hid.size} of ${c.items.length} shown</span></h4>
     ${groups.map((g, gi) => { const on = g.items.filter(it => !hid.has(it.id)).length;
       return `<div class="colsgrp"><label class="colscat"><input type="checkbox" data-hcat="${gi}" ${on === g.items.length ? 'checked' : ''} ${on && on < g.items.length ? 'data-mixed' : ''}><b>${esc(g.cat || 'No category')}</b> <span class="dim">${on}/${g.items.length}</span></label>
         ${g.items.map(it => `<label class="colsit" data-name="${esc(fold(it.name + ' ' + it.cat))}"><input type="checkbox" data-hit="${it.id}" ${hid.has(it.id) ? '' : 'checked'}>${isCalc(it) ? '<span class="ifx">ƒ</span>' : ''}${esc(it.name)}</label>`).join('')}</div>`; }).join('') || '<div class="dim">No grade items yet.</div>'}
-    <div class="dim" style="margin-top:6px">Averages and Missing are pinned next to Course. Everything here is remembered for this class.</div></div>`;
+    <div class="dim" style="margin-top:6px">Averages, learning-target counts and Missing are pinned next to Course. Everything here is remembered for this class.</div></div>`;
   for (const x of m.querySelectorAll('[data-mixed]')) x.indeterminate = true;
   m._groups = groups; filterMenu(m, '#colsQ'); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
 }
@@ -1895,6 +1909,7 @@ $('#colsMenu').addEventListener('change', e => {
   const u = cui(); if (!u) return; const t = e.target;
   if (t.dataset.xcat) u.cols.cats = t.checked ? [...new Set([...u.cols.cats, t.dataset.xcat])] : u.cols.cats.filter(id => id !== t.dataset.xcat);
   else if (t.hasAttribute('data-xmiss')) u.cols.missing = t.checked;
+  else if (t.dataset.xlt != null) { const g = ltGrpCols(cls())[+t.dataset.xlt]; u.cols.lt = t.checked ? [...new Set([...u.cols.lt, g])] : u.cols.lt.filter(x => x !== g); }
   else if (t.dataset.hit) setHidden([t.dataset.hit], !t.checked);
   else if (t.dataset.hcat) setHidden($('#colsMenu')._groups[+t.dataset.hcat].items.map(it => it.id), !t.checked);
   else return;
@@ -1906,7 +1921,7 @@ $('#colsMenu').addEventListener('click', e => {
   const b = e.target.closest('[data-cols]'); if (!b) return; e.stopPropagation();   // the menu re-renders, so the outside-click check would close it
   const c = cls(), u = cui();
   if (b.dataset.cols === 'show') u.hide = [];
-  else { u.hide = c.items.map(it => it.id); u.cols.cats = []; u.cols.missing = false; }
+  else { u.hide = c.items.map(it => it.id); u.cols.cats = []; u.cols.lt = []; u.cols.missing = false; }
   colsChanged();
 });
 $('#colsMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleColsMenu(false); focusGrid(); } });
