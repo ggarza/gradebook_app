@@ -330,6 +330,10 @@ let FGEN = 0; const FC = new WeakMap();
 function isCalc(it) { return !!it && typeof it.formula === 'string'; }
 /* Credit / no credit items are points items out of 1 (pf: true): 1 = credit (✓), 0 = attempted, no credit (✗), blank = not attempted. */
 function isPF(it) { return !!it && it.pf === true; }
+/* Learning targets (see that section): parts, default groups, and the key a target is stored under (its code, case ignored). Up here because loading saved data uses them. */
+const LT_PARTS = {worksheet: 'Worksheet', exam: 'Exam'};
+const LT_GROUPS = ['Core', 'Supplementary', 'Non-testing'];
+function ltKey(code) { return fold(code); }
 const CMD = isMac ? '⌘' : 'Ctrl+';
 const ALT = isMac ? '⌥' : 'Alt+';
 const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
@@ -445,10 +449,12 @@ function fixClass(c) {
   c.grading ||= defGrading(c); if (typeof c.special !== 'string') c.special = '';
   const G = c.grading; G.cats ||= []; G.cut ||= {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C'; G.risk ||= {};
   G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ...G.risk};
+  G.lt ||= {}; if (!Array.isArray(G.lt.groups)) G.lt.groups = [...LT_GROUPS]; if (!G.lt.targets || typeof G.lt.targets !== 'object') G.lt.targets = {};
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
     if (it.pf) { if (isCalc(it)) delete it.pf; else { it.pf = true; it.type = 'num'; it.max = 1; it.retestOf = null; } }
+    if (!isPF(it)) { delete it.lt; delete it.part; }
     if (isCalc(it)) { it.counts = !!it.counts && it.type === 'num'; it.export = !!it.export && it.type === 'num'; it.retestOf = null; continue; }
     it.retestOf ??= null; if (!it.retestOf) continue;
     const o = c.items.find(x => x.id === it.retestOf);
@@ -459,7 +465,7 @@ function fixClass(c) {
 }
 /* Every category used by a points item has a row in the course-grade setup (weight 0 until set). */
 function syncCats(c) {
-  const G = c.grading;
+  const G = c.grading; ltSync(c);
   for (const it of c.items) if (it.type === 'num' && it.cat && !G.cats.some(k => k.name === it.cat)) G.cats.push({id: uid(), name: it.cat, weight: 0, drop: 0, mode: 'equal'});
   if (!G.risk.examCat && !G.risk.examSet) { const k = G.cats.find(x => /exam|test|midterm/i.test(x.name)); if (k) { G.risk.examCat = k.name; G.risk.exam = true; G.risk.examSet = true; } }
 }
@@ -888,6 +894,44 @@ function riskFor(c, s, r, giv) {
   return {status, reasons, watch};
 }
 const STATUS = {risk: 'At risk', watch: 'Watch', ok: 'On track', none: 'No grades yet'};
+
+/* ---- learning targets ---- */
+/* A credit item can be part of a learning target: it.lt is the target's code (L1, DM5, DA4a, FTC3) and it.part its worksheet
+   or exam ('' for anything else). A target is met when every part has credit. Each target's name and group (Core,
+   Supplementary, Non-testing, …) are kept per class in c.grading.lt.targets, keyed by the code (case ignored). */
+/* The code is the first word that looks like one (letters, then digits, then maybe a letter), as the CSV editor did. */
+function ltParse(name) {
+  const n = String(name || '').trim(), code = n.split(/\s+/).find(w => /^[A-Za-z]{1,6}\d+[A-Za-z]?$/.test(w)) || '';
+  return {code, part: !code ? '' : /\bexam\b/i.test(n) ? 'exam' : /\b(worksheet|ws)\b/i.test(n) ? 'worksheet' : ''};
+}
+/* Fill in the target of credit items not looked at yet, and give each new target a record: a worksheet-only target starts in Non-testing. */
+function ltSync(c) {
+  const L = c.grading.lt; if (!L) return;
+  for (const it of c.items) if (isPF(it) && it.lt === undefined) { const p = ltParse(it.name); it.lt = p.code; it.part = p.part; }
+  for (const t of ltTargets(c)) if (!L.targets[ltKey(t.code)]) {
+    const wsOnly = t.items.every(it => it.part !== 'exam') && t.items.some(it => it.part === 'worksheet');
+    L.targets[ltKey(t.code)] = {code: t.code, name: '', group: wsOnly && L.groups.includes('Non-testing') ? 'Non-testing' : ''};
+  }
+}
+/* The class's targets in column order, each with its parts (credit items) and its record. */
+function ltTargets(c) {
+  const m = new Map(), L = c.grading.lt || {targets: {}};
+  for (const it of c.items) {
+    if (!isPF(it) || !it.lt || isCalc(it)) continue;
+    const k = ltKey(it.lt); if (!m.has(k)) { const r = L.targets[k] || {}; m.set(k, {code: it.lt, name: r.name || '', group: r.group || '', items: []}); }
+    m.get(k).items.push(it);
+  }
+  return [...m.values()];
+}
+/* met: every part has credit · part: some credit · none · null when every part is excused. */
+function ltState(c, sid, t) {
+  const vs = t.items.map(it => getG(c, sid, it.id)).filter(v => v !== 'EX');
+  if (!vs.length) return null;
+  return vs.every(v => v === '1') ? 'met' : vs.some(v => v === '1') ? 'part' : 'none';
+}
+const ltGroupOf = (c, code) => c.grading.lt?.targets[ltKey(code)]?.group || '';
+const ltPartLabel = it => LT_PARTS[it.part] || it.name;
+const ltTitle = t => t.code + (t.name ? ' ' + t.name : '');
 function computeCourse(c) {
   const giv = givenSet(c), res = new Map();
   for (const s of c.students) {
@@ -1175,7 +1219,7 @@ function arrowFor(key) {
 function thItem(c, it) {
   const st = itemStats(c, it);
   const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (isPF(it) ? 'credit' : it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
-  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${isPF(it) ? ' (credit / no credit)' : it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? (isPF(it) ? ', ' + fmtPct(st.mean) + ' with credit' : ', class average ' + fmtPct(st.mean)) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
+  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${isPF(it) ? ` (credit / no credit${it.lt ? `; ${esc(ltPartLabel(it).toLowerCase())} of learning target ${esc(it.lt)}${ltGroupOf(c, it.lt) ? ', ' + esc(ltGroupOf(c, it.lt)) : ''}` : ''})` : it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? (isPF(it) ? ', ' + fmtPct(st.mean) + ' with credit' : ', class average ' + fmtPct(st.mean)) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
@@ -2259,6 +2303,7 @@ function renderSetup() {
       <td class="r">${s.dropped ? `<span class="tag chg">dropped${s.droppedAt ? ' ' + esc(new Date(s.droppedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})) : ''}</span> ` : ''}<button class="btn small" data-act="sum">Summary</button> <button class="btn small" data-act="sedit">Edit</button> <button class="btn small ghost" data-act="drop">${s.dropped ? 'Restore' : 'Drop'}</button></td></tr>`).join('');
   v.innerHTML = `<div class="cards stack">
    ${courseCardHTML(c)}
+   ${ltCardHTML(c)}
    <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn" data-act="addfx" title="A column calculated from other items, e.g. the best of an exam and its retest">ƒ Add formula column</button><button class="btn primary" data-act="add">＋ Add item</button></div>
      <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in. Comments and shown-only formula columns can have <b>No category</b>; a points item without one doesn't count once weights are set.</p>
      ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts(null, NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
@@ -2294,15 +2339,35 @@ function courseCardHTML(c) {
         <label class="row" style="margin-top:6px">Watch: within <input type="number" class="sm" data-rn="margin" min="0" max="30" step="any" value="${+G.risk.margin}"> points of passing, or any missing item</label>
       </div></div></div>`;
 }
+/* Learning targets card: one row per target (from the credit items' codes) with its name, group, parts and how many students met it. */
+function ltCardHTML(c) {
+  const T = ltTargets(c); if (!T.length) return '';
+  const L = c.grading.lt, act = c.students.filter(s => !s.dropped);
+  const groups = [...L.groups, ...new Set(T.map(t => t.group).filter(g => g && !L.groups.includes(g)))];
+  const n = g => T.filter(t => t.group === g).length;
+  const rows = T.map(t => {
+    const met = act.filter(s => ltState(c, s.id, t) === 'met').length;
+    return `<tr data-lt="${esc(ltKey(t.code))}"><td><b>${esc(t.code)}</b></td>
+      <td><input type="text" data-ltn value="${esc(t.name)}" placeholder="optional, e.g. Limits graphically" style="width:100%;min-width:160px" aria-label="Name of ${esc(t.code)}"></td>
+      <td><select data-ltg aria-label="Group of ${esc(t.code)}"><option value="" ${t.group ? '' : 'selected'}>No group</option>${groups.map(g => `<option ${g === t.group ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></td>
+      <td>${t.items.map(it => `<span title="${esc(it.name)}">${esc(ltPartLabel(it))}</span>`).join(' · ')}</td>
+      <td class="r" title="Active students with credit on every part">${met}/${act.length}</td></tr>`;
+  }).join('');
+  return `<div class="card" id="ltCard"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')}</span></div>
+    <p class="sub">Credit items with the same code (L1, DA4a, FTC3) are the parts of one learning target, usually a worksheet and an exam. A target is <b>met</b> when every part has credit. The code and part come from the item's name; change them by editing the item. Put each target in a group (worksheet-only targets start in Non-testing).</p>
+    <label class="ctl" style="margin:0 0 10px" title="Separate the groups with commas. Renaming one here (same number of groups) renames it on its targets.">Groups <input type="text" data-ltgroups value="${esc(L.groups.join(', '))}" style="width:340px"></label>
+    <div class="tblwrap" style="max-height:420px"><table class="list"><thead><tr><th>Target</th><th>Name</th><th>Group</th><th>Parts</th><th class="r">Met</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td colspan="5" class="muted">${groups.map(g => `${esc(g)} ${n(g)}`).join(' · ')}${n('') ? ` · <span class="warn">No group ${n('')}</span>` : ''}</td></tr></tfoot></table></div></div>`;
+}
 function courseChanged() { DB.editsSinceBackup++; save(); }
 /* Re-render after a change without losing the field that Tab just moved to. */
 function keepFocus(root, fn) {
   setTimeout(() => {
     const a = document.activeElement; let sel = null;
     if (a && root.contains(a)) {
-      const tr = a.closest('tr[data-kid]');
-      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
-      if (attrs) sel = (tr ? `tr[data-kid="${tr.dataset.kid}"] ` : '') + attrs;
+      const tr = a.closest('tr[data-kid]'), lr = a.closest('tr[data-lt]');
+      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs', 'data-ltn', 'data-ltg', 'data-ltgroups'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
+      if (attrs) sel = (tr ? `tr[data-kid="${tr.dataset.kid}"] ` : lr ? `tr[data-lt="${CSS.escape(lr.dataset.lt)}"] ` : '') + attrs;
     }
     fn();
     if (sel) { const el = root.querySelector(sel); if (el) { el.focus(); if (el.select) el.select(); } }
@@ -2324,6 +2389,20 @@ $('#v-setup').addEventListener('change', e => {
     else if (f === 'drop') k.drop = Math.max(0, Math.floor(+t.value || 0));
     else if (f === 'mode') k.mode = t.value;
     courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
+  }
+  const ltr = t.closest('tr[data-lt]');
+  if (ltr && (t.matches('[data-ltn]') || t.matches('[data-ltg]'))) {
+    const code = ltTargets(c).find(x => ltKey(x.code) === ltr.dataset.lt)?.code || ltr.dataset.lt;
+    const r = G.lt.targets[ltr.dataset.lt] ||= {code, name: '', group: ''};
+    if (t.matches('[data-ltn]')) r.name = t.value.trim(); else r.group = t.value;
+    courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
+  }
+  if (t.matches('[data-ltgroups]')) {
+    const next = [...new Set(t.value.split(',').map(x => x.trim()).filter(Boolean))], prev = G.lt.groups;
+    if (!next.length) { t.value = prev.join(', '); toast('Keep at least one group', {warn: true}); return; }
+    // same number of groups: a changed name is a rename, so its targets follow
+    if (next.length === prev.length) for (const r of Object.values(G.lt.targets)) { const i = prev.indexOf(r.group); if (i >= 0) r.group = next[i]; }
+    G.lt.groups = next; courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
   }
   if (t.dataset.cut) { G.cut[t.dataset.cut] = Math.max(0, Math.min(100, +t.value || 0)); courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.dataset.g === 'pass') { G.pass = t.value; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
@@ -2519,6 +2598,10 @@ function itemDialog(id) {
     <label class="field" id="f-maxw"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.max ?? 100) : 100)}"></label>
    </div>
    <div class="field"><span>Type</span><div class="seg"><label><input type="radio" name="f-type" value="num" ${!it || (it.type === 'num' && !isPF(it)) ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Points</label><label title="✓ credit (1) or ✗ attempted, no credit (0); blank is not attempted. Counts as 1 point."><input type="radio" name="f-type" value="pf" ${isPF(it) ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Credit / no credit</label><label><input type="radio" name="f-type" value="text" ${it && it.type === 'text' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Comment (text)</label></div>${hasGrades ? '<div class="dim" style="font-size:12px">The type can\'t change once the item has grades.</div>' : ''}</div>
+   <div class="two" id="f-ltw">
+    <label class="field" title="Items with the same code are the parts of one learning target; it's met when every part has credit."><span>Learning target</span><input type="text" id="f-lt" list="ltCodes" value="${esc(it ? it.lt || '' : '')}" placeholder="e.g. L1, DA4a (blank = none)" autocomplete="off"><datalist id="ltCodes">${ltTargets(c).map(t => `<option value="${esc(t.code)}">${esc(t.name)}</option>`).join('')}</datalist></label>
+    <label class="field"><span>Part</span><select id="f-part">${[['worksheet', 'Worksheet'], ['exam', 'Exam'], ['', 'Other']].map(([v, l]) => `<option value="${v}" ${(it ? it.part || '' : 'worksheet') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+   </div>
    <label class="field" id="f-rtw"><span>Retest of</span><select id="f-rt" ${hasRetests ? 'disabled' : ''}><option value="">None (counts on its own)</option>${origs.map(x => `<option value="${x.id}" ${it && it.retestOf === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
      <div class="dim" style="font-size:12px">${hasRetests ? `${esc(c.items.filter(x => x.retestOf === it.id).map(x => x.name).join(', '))} ${c.items.filter(x => x.retestOf === it.id).length === 1 ? 'is a retest' : 'are retests'} of this item, so it can't be a retest itself.` : 'Both scores are kept; the course grade uses the better one (as a percentage). A blank retest is never missing. The retest takes the original\'s category.'}</div></label>
    ${it ? '' : `<label class="row" style="margin:4px 0 6px"><input type="checkbox" id="f-series"> Add a numbered series: <span class="muted">Name 1 … Name</span><input type="number" id="f-to" min="2" max="60" value="10" style="width:70px"></label>`}
@@ -2535,19 +2618,23 @@ function itemDialog(id) {
         let catIn = $('#f-cat', d).value.trim(); const noCat = $('#f-nocat', d).checked;
         const rt = type === 'num' && !pf && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
         if (rtOrig) catIn = rtOrig.cat;
-        const catOf = n => rtOrig ? rtOrig.cat : noCat ? '' : catIn || autoCat(n);
+        const ltIn = $('#f-lt', d).value.trim(), partIn = $('#f-part', d).value, ltAuto = !d._ltTouched;
+        if (pf && /\s/.test(ltIn)) { toast('A learning target code is one word, like L1 or DA4a', {warn: true}); return false; }
+        // each new item in a series finds its own target in its name unless one was typed
+        const ltOf = n => !pf ? null : ltAuto && !it ? ltParse(n) : {code: ltIn, part: ltIn ? partIn : ''};
+        const catOf = n => rtOrig ? rtOrig.cat : noCat ? '' : catIn || (pf && LT_PARTS[ltOf(n).part]) || autoCat(n);
         if (rt && !it && $('#f-series', d)?.checked) { toast('A numbered series can\'t be a retest. Add the retest on its own.', {warn: true}); return false; }
         if (it) {
           if (c.items.some(x => x !== it && normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
           if (it.name !== name) renameRefs(c, it.name, name);
-          it.name = name; it.cat = catOf(name); if (!hasGrades) { it.type = type; if (pf) it.pf = true; else delete it.pf; } if (isPF(it)) it.max = 1; else if (it.type === 'num') it.max = max;
+          it.name = name; it.cat = catOf(name); if (!hasGrades) { it.type = type; if (pf) it.pf = true; else delete it.pf; } if (isPF(it)) { it.max = 1; const l = ltOf(name); it.lt = l.code; it.part = l.code ? l.part : ''; } else { delete it.lt; delete it.part; if (it.type === 'num') it.max = max; }
           if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
         } else {
           const series = $('#f-series', d)?.checked; const to = Math.min(60, Math.max(2, +$('#f-to', d).value || 2));
           const names = series ? Array.from({length: to}, (_, i) => `${name} ${i + 1}`) : [name];
           const dup = names.find(n => c.items.some(x => normN(x.name) === normN(n)));
           if (dup) { toast(`There's already an item named “${dup}”`, {warn: true}); return false; }
-          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, ...(pf ? {pf: true} : {}), max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
+          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, ...(pf ? {pf: true, lt: ltOf(n).code, part: ltOf(n).code ? ltOf(n).part : ''} : {}), max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
         if (!rtOrig && noCat && type === 'num' && weighted(c).length) toast(`${name} has no category, so it won't count toward the course grade. Choose a category to count it.`, {warn: true});
@@ -2557,12 +2644,16 @@ function itemDialog(id) {
       // a new comment item starts with no category (until the box is changed by hand)
       const nc = $('#f-nocat', d), fc = $('#f-cat', d); let ncTouched = !!it;
       nc.addEventListener('change', () => { ncTouched = true; fc.disabled = nc.checked; });
-      const sync = () => { const t = $('input[name=f-type]:checked', d).value, num = t === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none';
+      const sync = () => { const t = $('input[name=f-type]:checked', d).value, num = t === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none'; $('#f-ltw', d).style.display = t === 'pf' ? '' : 'none';
         if (!ncTouched) nc.checked = t === 'text'; fc.disabled = nc.checked; };
       $$('input[name=f-type]', d).forEach(r => r.addEventListener('change', sync)); sync();
       // "Exam 1 Retest", "Exam 1 retake", "Exam 1 (make-up)" → suggest Exam 1 until a choice is made by hand
       const rtSel = $('#f-rt', d); let rtTouched = !!(it && it.retestOf);
       rtSel.addEventListener('change', () => { rtTouched = true; });
+      // the target and part follow the name ("DA4a Exam") until either is changed by hand
+      d._ltTouched = !!it;
+      for (const x of ['#f-lt', '#f-part']) $(x, d).addEventListener('input', () => { d._ltTouched = true; });
+      $('#f-name', d).addEventListener('input', e => { if (d._ltTouched) return; const l = ltParse(e.target.value); $('#f-lt', d).value = l.code; $('#f-part', d).value = l.code ? l.part : 'worksheet'; });
       $('#f-name', d).addEventListener('input', e => {
         if (rtTouched || rtSel.disabled) return;
         const v = e.target.value, base = v.replace(/[\s\-–:(]*\b(re-?test|retake|make-?up)\b[\s)]*/i, ' ').trim();
@@ -3368,7 +3459,7 @@ function planImport() {
 }
 /* A new item's name and category: what was typed in the preview, else the column's name and its automatic category. */
 const impNewName = p => (p.newName ?? p.col.base).trim();
-const impNewCat = p => (p.newCat ?? '').trim() || autoCat(impNewName(p));
+const impNewCat = p => (p.newCat ?? '').trim() || (p.col.pf && LT_PARTS[ltParse(impNewName(p)).part]) || autoCat(impNewName(p));
 /* Why the new items' names can't be used (null = fine): blank, already in the class, or the same as another new item. */
 function impNameProblem(I, c) {
   const seen = new Set();
