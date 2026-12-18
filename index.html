@@ -2987,12 +2987,12 @@ const hoTitle = c => c.grading.lt.handout.title.trim() || `${c.name}: Learning t
 const ltCoreGroup = c => c.grading.lt.groups.find(g => /core/i.test(g)) || '';
 const TP_CHK = '<path d="M5.4 10.4l3.1 3.3 6.1-7.6" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>';
 /* Tracker marks: ✓ when the part has credit; a gray outline when it hasn't been given to the class yet (or is excused), else black. */
-const TP_GRAY = 0.74;
+const TP_GRAY = 0.82;
 const tpNotYet = (c, s, CG, it) => !!s && getG(c, s.id, it.id) !== '1' && (!CG.giv.has(it.id) || getG(c, s.id, it.id) === 'EX');
-const tpStroke = gray => gray ? '#bdbdbd' : '#000';
+const tpStroke = gray => gray ? '#d1d1d1' : '#000';
 /* A whole target not given yet (no part given to the class, or every part excused): its row is gray too. */
 const tpRowNotYet = (c, s, CG, t) => !!s && t.items.length > 0 && t.items.every(it => tpNotYet(c, s, CG, it));
-const TP_GRAY_TEXT = '0.68 0.68 0.68';
+const TP_GRAY_TEXT = '0.78 0.78 0.78';
 const tpCirc = (on, gray) => `<svg class="tp-i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.4" fill="none" stroke="${tpStroke(gray)}" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
 const tpBox = (on, gray) => `<svg class="tp-i" viewBox="0 0 20 20"><rect x="1.6" y="1.6" width="16.8" height="16.8" fill="none" stroke="${tpStroke(gray)}" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
 const TRACKER_CSS = `@page{size:letter;margin:.15in .75in .5in}
@@ -3007,7 +3007,7 @@ body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-ser
 .tp-warn{color:#c00;font-weight:400;font-size:1.1em;margin:0 0 .35em}
 .tp-msg{font-size:1.02em;margin:0 0 .5em;padding-left:1.1em}.tp-msg li{margin:.15em 0}
 .tp-h{font-size:1.15em;font-weight:600;margin:.3em 0 .2em}.tp-p{margin:0 0 .35em}
-.tp-ny td,.tp-ny th{color:#adadad}.tp-fam .tp-ny th{border-color:#bdbdbd}
+.tp-ny td,.tp-ny th{color:#c7c7c7}.tp-fam .tp-ny th{border-color:#d1d1d1}
 .tp-st{border-collapse:collapse;margin:0 0 .5em}.tp-st th{font-weight:400;color:#555;text-align:right;padding:0 0 .15em .25in;border-bottom:.5pt solid #999}
 .tp-st td{text-align:right;padding:.1em 0 0 .25in}.tp-st td:first-child,.tp-st th:first-child{text-align:left;padding-left:0}
 .tp-intro{display:flex;justify-content:space-between;gap:.25in;align-items:flex-start}
@@ -3116,7 +3116,7 @@ function trackerHTML(c, s, CG) {
     <div class="tp-head"><div class="tp-title">${esc(title)}${H.term ? '<br>' + esc(H.term) : ''}</div><div class="tp-who">${esc(name)}${s?.email ? '<br>' + esc(s.email) : ''}</div></div>
     ${msgH}
     <div class="tp-intro"><div>${s ? `Last updated: ${esc(date)}` : ''}${H.link ? `${s ? '<br><br>' : ''}To sign up to retest on learning targets, use this link or QR code:<br><span class="tp-link">${esc(H.link)}</span>` : ''}</div>${H.link ? qrSVG(H.link, 'tp-qr') : ''}</div>
-    <p class="tp-legend">A ${tpCirc(true)} mark shows you've shown proficiency on a worksheet. A ${tpBox(true)} mark shows you've shown proficiency on an exam.${core ? ` Learning targets marked with an asterisk <b class="sans">*</b> are ${esc(core)} learning targets.` : ''}${s ? ` Learning targets <span style="color:#adadad">in gray</span> haven't been given yet.` : ''} See the syllabus for more details.</p>
+    <p class="tp-legend">A ${tpCirc(true)} mark shows you've shown proficiency on a worksheet. A ${tpBox(true)} mark shows you've shown proficiency on an exam.${core ? ` Learning targets marked with an asterisk <b class="sans">*</b> are ${esc(core)} learning targets.` : ''}${s ? ` Learning targets <span style="color:#c7c7c7">in gray</span> haven't been given yet.` : ''} See the syllabus for more details.</p>
     <div class="tp-fams">${fams.slice(0, cut).join('')}</div></section>`;
   // progress grid: the same rows as the PDF (trackerGridRows)
   const GR = trackerGridRows(c, s, x), boxes = (n, on) => n > 0 ? `<div class="tp-boxes">${Array.from({length: n}, (_, i) => tpBox(i < on)).join('')}</div>` : '';
