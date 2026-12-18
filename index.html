@@ -427,7 +427,7 @@ function nameNear(a, b) {
 }
 
 /* ================= Starter email templates ================= */
-const TPL_VERSION = 2;
+const TPL_VERSION = 3;
 /* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
 const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
 const STARTERS = [
@@ -447,6 +447,7 @@ const STARTERS = [
   {id: 'st-14', title: 'Improvement noticed', subject: '{class}: great progress on {item}', body: 'Hi {first},\n\nI noticed your work on {item} ({score} out of {max}). That is real progress, and the effort shows. Keep it going.\n\nBest regards,\n{instructor}'},
   {id: 'st-15', title: 'Before the final exam', subject: '{class}: getting ready for the final exam', body: 'Hi {first},\n\nWith the final exam coming up, I wanted to share where things stand. Your current course grade is {course} ({letter}).\n\nItems without a grade yet: {missing}\n\nThe final is a good chance to strengthen your grade. If you\'d like help planning your review, please stop by office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-16', title: 'Last call on missing work', subject: '{class}: last chance to turn in missing work', body: 'Hi {first},\n\nThis is a reminder that the window for turning in missing work is closing soon. These items don\'t have a grade recorded yet: {missing}.\n\nIf something is keeping you from finishing them, please let me know so we can talk about it.\n\nBest regards,\n{instructor}'},
+  {id: 'st-18', title: 'At risk check-in', subject: '{class}: checking in on your progress', body: 'Hi {first},\n\nI\'m checking in because, based on your grades so far, I\'m concerned about how things are going in {class}. There is still time to turn this around, and I\'d like to help.\n\nYour grades so far: {scores}\n\nWhat I\'m seeing: {why}\n\nThe best next step is to come to office hours or reply to this email so we can make a plan together. Turning in missing work, a resubmission or a retest (where the course allows one) can make a real difference.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
 ].map(t => ({...t, body: addSpecial(t.body)}));
 function fixTemplates(d) {
@@ -1024,9 +1025,9 @@ function ltNextTxt(c, r) {
   for (let j = i - 1; j >= 0; j--) { const s = x.short[LETTERS[j]]; if (s) return `For ${/^[AEF]/.test(LETTERS[j]) ? 'an' : 'a'} ${LETTERS[j]}: ${ltNeedTxt(s)}`; }
   return '';
 }
-/* An unmet target with what's wrong with its parts: "L2 (Exam ✗)", "L3 (Worksheet blank)". */
+/* An unmet target with what's wrong with its parts: "L2 (Exam ✗)", "L3 (Worksheet missing)". */
 function ltUnmetTxt(c, sid, t, giv) {
-  const bad = t.items.map(it => { const v = getG(c, sid, it.id); return v === '0' ? `${ltPartLabel(it)} ✗` : v === '' && giv.has(it.id) ? `${ltPartLabel(it)} blank` : ''; }).filter(Boolean);
+  const bad = t.items.map(it => { const v = getG(c, sid, it.id); return v === '0' ? `${ltPartLabel(it)} ✗` : v === '' && giv.has(it.id) ? `${ltPartLabel(it)} missing` : ''; }).filter(Boolean);
   return t.code + (bad.length ? ` (${bad.join(', ')})` : '');
 }
 /* Passing is out of reach without retests when targets given and not met are more than the targets still to come can make up.
@@ -3460,9 +3461,9 @@ function dropCheckDialog() {
 const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 /* Tags whose whole line is left out when blank: your details and the class's Special text. */
 const DROP_KEYS = [...DETAIL_KEYS, 'special'];
-const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next'];
-const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
+const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'scores', 'why'];
+const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special'];
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 function loadWork(t) { DB.work = t ? {tpl: t.id, title: t.title, subject: t.subject, body: t.body} : {tpl: null, title: '', subject: '', body: ''}; }
 function ensureWork() { if (!DB.work || (DB.work.tpl && !curTpl())) loadWork(DB.templates[0] || null); }
@@ -3489,6 +3490,12 @@ function emVal(c, s, it, CG) {
   const v = getG(c, s.id, it.id);
   return {v, pct: it.type === 'num' && isScore(v) ? +v / +it.max * 100 : null, blank: v === ''};
 }
+/* {scores}: "Course grade 62.0% (D) · Homework 85.0% · Exams 55.0%", or for targets "Core 3/9 · … · WeBWorK 92.0%" (no letter: early on it's F for everyone). */
+function stuScores(c, r) {
+  if (r.lt) return r.lt.letter ? ltCountsTxt(c, r) : '';
+  if (r.pct == null) return '';
+  return [`Course grade ${fmtPct(r.pct)} (${r.letter})`, ...r.cats.filter(x => x.pct != null && +x.k.weight > 0).map(x => `${x.k.name} ${fmtPct(x.pct)}`)].join(' · ');
+}
 function stuMap(c, s, E, CG) {
   const it = emItem(c, E), r = CG.res.get(s.id), v = it && it.type !== 'avg' && it.type !== 'mcount' ? getG(c, s.id, it.id) : '';
   const ev = it ? emVal(c, s, it, CG) : null;
@@ -3498,13 +3505,14 @@ function stuMap(c, s, E, CG) {
     percent: ev && ev.pct != null ? r1(ev.pct).replace(/\.0$/, '') + '%' : '',
     course: r.pct == null ? '' : r.lt ? ltCountsTxt(c, r) : fmtPct(r.pct), letter: r.pct != null ? r.letter : '',
     missing: r.missing.map(i => i.name).join(', ') || 'none',
+    scores: stuScores(c, r), why: [...r.reasons, ...r.watch].map(x => '\n- ' + x.replace(/^(\d+ missing items?)$/, (m, a) => `${a}: ${r.missing.map(i => i.name).join(', ')}`)).join(''),
     targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
     ...DB.me, special: (c.special || '').trim()};
 }
-const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next']);
+const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim()};
   return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
