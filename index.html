@@ -624,13 +624,16 @@ function newClass(name) {
 /* A formula item (it.formula is a string) is calculated for each student; its cells can't be typed or imported into.
    Names: [Item name] or [Category] (a category is the list of its points items that aren't formulas); a one-word name works
    without brackets. Blank and EX are skipped by sum/avg/min/max/count; other math with a blank gives a blank (ifblank(x, 0)
-   turns a blank into 0); a student excused from everything a points formula uses is EX there. A formula that counts toward the course grade replaces the items it uses there (see inGrade). */
+   turns a blank into 0); a student excused from everything a points formula uses is EX there. A formula that counts toward the course grade replaces the items it uses there (see inGrade).
+   [Course grade] is the student's course grade (%); only a formula that doesn't count can use it, or it would depend on itself. */
 const FX_HELP = [
   ['sum(…)', 'Total of the scores (blanks and EX skipped)'], ['avg(…)', 'Average of the scores'], ['min(…)', 'Lowest score'], ['max(…)', 'Highest score'],
   ['count(…)', 'How many scores there are'], ['droplowest(n, …)', 'The scores without the n lowest, e.g. avg(droplowest(2, Quiz))'],
   ['pct(x)', 'A score as a percentage of its item\'s “Out of”'], ['round(x, n)', 'Round to n decimals (0 if left out)'], ['abs(x)', 'Absolute value'],
   ['ifblank(x, y)', 'x, or y when x is blank'], ['if(test, a, b)', 'a when the test is true, else b'],
+  ['letter(x)', 'The letter for a percentage by this class\'s cutoffs, e.g. letter([Course grade]) or letter(pct([Exam 1])) (leave Out of blank)'],
 ];
+const COURSE_REF = 'Course grade';
 const fnums = (c, sid, args) => args.flatMap(a => [fev(c, sid, a)].flat(Infinity)).filter(v => typeof v === 'number');
 const FFN = {
   sum: (c, sid, a) => { const v = fnums(c, sid, a); return v.length ? v.reduce((x, y) => x + y, 0) : null; },
@@ -641,12 +644,14 @@ const FFN = {
   droplowest: (c, sid, a) => { const n = fnum(fev(c, sid, a[0])) || 0, v = fnums(c, sid, a.slice(1)).sort((x, y) => x - y); return v.slice(Math.min(Math.max(0, Math.floor(n)), Math.max(0, v.length - 1))); },
   pct: (c, sid, a) => {
     if (a.length !== 1 || a[0].k !== 'ref') throw new Error('pct() takes one item or category, e.g. pct([Exam 1])');
+    if (a[0].r.k === 'course') return fcourse(c, sid);   // already a percentage
     const one = it => { const v = fitem(c, sid, it); return typeof v === 'number' && +it.max > 0 ? v / +it.max * 100 : null; };
     return a[0].r.k === 'item' ? one(a[0].r.it) : a[0].r.items.map(one);
   },
   round: (c, sid, a) => { const x = fnum(fev(c, sid, a[0])), n = a[1] ? fnum(fev(c, sid, a[1])) || 0 : 0; return x == null ? null : Math.round(x * 10 ** n) / 10 ** n; },
   abs: (c, sid, a) => { const x = fnum(fev(c, sid, a[0])); return x == null ? null : Math.abs(x); },
   ifblank: (c, sid, a) => { const x = fev(c, sid, a[0]); return x == null || x === '' ? (a[1] ? fev(c, sid, a[1]) : null) : x; },
+  letter: (c, sid, a) => { if (a.length !== 1) throw new Error('letter() takes one percentage, e.g. letter([Course grade])'); const x = fnum(fev(c, sid, a[0])); return x == null ? null : letterFor(c, x); },
   if: (c, sid, a) => { const t = fev(c, sid, a[0]); if (t == null) return null; return (typeof t === 'string' ? t !== '' : !!t) ? (a[1] ? fev(c, sid, a[1]) : null) : (a[2] ? fev(c, sid, a[2]) : null); },
 };
 FFN.average = FFN.avg;
@@ -692,24 +697,25 @@ function fparse(src) {
   const e = cmp(); if (p < T.length) throw new Error(`Unexpected ${shown(T[p])}`);
   return e;
 }
-/* Attach each name to its item or category, and collect the items the formula uses. */
-function fbind(c, self, n, refs) {
+/* Attach each name to its item, category or the course grade, and collect the items the formula uses (F.course: uses the course grade). */
+function fbind(c, self, n, refs, F) {
   if (n.k === 'ref') {
     const k = normN(n.name);
     if (normN(self.name) === k) throw new Error('A formula can\'t use its own column');
     const it = c.items.find(x => x !== self && normN(x.name) === k);
     if (it) { n.r = {k: 'item', it}; refs.add(it.id); return; }
     const items = c.items.filter(x => x.type === 'num' && !isCalc(x) && normN(x.cat) === k);
+    if (!items.length && !c.grading.cats.some(x => normN(x.name) === k) && (k === normN(COURSE_REF) || k === 'course')) { n.r = {k: 'course'}; if (F) F.course = true; return; }
     if (!items.length && !c.grading.cats.some(x => normN(x.name) === k)) throw new Error(`There's no item or category called “${n.name}”${/\s/.test(n.name) ? '' : '. Names with spaces go in [brackets]'}`);
     n.r = {k: 'cat', items}; for (const x of items) refs.add(x.id); return;
   }
-  for (const x of [n.l, n.r, n.x, ...(n.args || [])]) if (x && typeof x === 'object' && x.k) fbind(c, self, x, refs);
+  for (const x of [n.l, n.r, n.x, ...(n.args || [])]) if (x && typeof x === 'object' && x.k) fbind(c, self, x, refs, F);
 }
 /* A score as a formula sees it: a number, text, or null for blank and EX. */
 function fitem(c, sid, it) { const v = getG(c, sid, it.id); if (v === '' || v === 'EX') return null; return it.type === 'num' && isFinite(+v) ? +v : v; }
 function fev(c, sid, n) {
   if (n.k === 'num' || n.k === 'str') return n.v;
-  if (n.k === 'ref') return n.r.k === 'item' ? fitem(c, sid, n.r.it) : n.r.items.map(it => fitem(c, sid, it));
+  if (n.k === 'ref') return n.r.k === 'item' ? fitem(c, sid, n.r.it) : n.r.k === 'course' ? fcourse(c, sid) : n.r.items.map(it => fitem(c, sid, it));
   if (n.k === 'fn') return FFN[n.f](c, sid, n.args);
   if (n.k === 'neg') { const x = fnum(fev(c, sid, n.x)); return x == null ? null : -x; }
   const a = fev(c, sid, n.l), b = fev(c, sid, n.r);
@@ -726,11 +732,20 @@ function fstate(c) {
   let st = FC.get(c); if (st && st.gen === FGEN) return st;
   st = {gen: FGEN, f: new Map(), vals: new Map(), out: new Map()}; FC.set(c, st);
   const calc = c.items.filter(isCalc); if (!calc.length) return st;
-  for (const it of calc) { const F = {it, ast: null, err: '', refs: new Set()}; try { F.ast = fparse(it.formula); fbind(c, it, F.ast, F.refs); } catch (e) { F.err = e.message; } st.f.set(it.id, F); }
+  for (const it of calc) { const F = {it, ast: null, err: '', refs: new Set()}; try { F.ast = fparse(it.formula); fbind(c, it, F.ast, F.refs, F); } catch (e) { F.err = e.message; } st.f.set(it.id, F); }
   const reaches = (from, to, seen = new Set()) => [...st.f.get(from).refs].some(r => r === to || (st.f.has(r) && !seen.has(r) && (seen.add(r), reaches(r, to, seen))));
   for (const [id, F] of st.f) if (!F.err && reaches(id, id)) F.err = 'This formula uses another formula column that uses this one';
+  // a counting formula can't use the course grade, directly or through another formula
+  const usesCourse = (id, seen = new Set()) => { const F = st.f.get(id); return !!F && (F.course || [...F.refs].some(r => !seen.has(r) && (seen.add(r), usesCourse(r, seen)))); };
+  for (const it of calc) { const F = st.f.get(it.id); if (!F.err && it.counts && it.type === 'num' && usesCourse(it.id)) F.err = `A column that counts toward the course grade can't use [${COURSE_REF}]${F.course ? '' : ' (through another formula column)'}: uncheck Count, or leave it out`; }
   for (const it of calc) { const F = st.f.get(it.id); if (it.counts && it.type === 'num' && !F.err) for (const r of F.refs) { const a = st.out.get(r) || []; a.push(it); st.out.set(r, a); } }
   return st;
+}
+/* The course grade a formula sees: the student's course %, rounded as shown (formulas that count can't use it). */
+function fcourse(c, sid) {
+  const st = fstate(c), k = 'cg|' + sid;
+  if (!st.vals.has(k)) { st.giv ||= givenSet(c); st.vals.set(k, gradeFor(c, sid, st.giv).pct); }
+  return st.vals.get(k);
 }
 function fcalc(c, sid, F, st) {
   const k = sid + '|' + F.it.id; if (st.vals.has(k)) return st.vals.get(k);
@@ -2535,8 +2550,8 @@ function formulaDialog(id) {
    </div>
    <label class="field"><span>Formula</span><textarea id="f-fx" spellcheck="false" style="min-height:70px;font:13px ui-monospace,Menlo,Consolas,monospace" placeholder="e.g. max([Exam 1], [Exam 1 Retest])">${esc(it ? it.formula : '')}</textarea></label>
    <div class="row" style="margin:-4px 0 8px;flex-wrap:wrap;gap:6px">
-     <select id="f-ins" aria-label="Insert an item or category"><option value="">Insert item or category…</option><optgroup label="Items">${others.map(x => `<option value="${esc('[' + x.name + ']')}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Categories (every item in it)">${catsUsed.map(k => `<option value="${esc('[' + k + ']')}">${esc(k)}</option>`).join('')}</optgroup></select>
-     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'if('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
+     <select id="f-ins" aria-label="Insert an item or category"><option value="">Insert item or category…</option><optgroup label="Items">${others.map(x => `<option value="${esc('[' + x.name + ']')}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Categories (every item in it)">${catsUsed.map(k => `<option value="${esc('[' + k + ']')}">${esc(k)}</option>`).join('')}</optgroup><optgroup label="Course"><option value="[${COURSE_REF}]">${COURSE_REF} (%)</option></optgroup></select>
+     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'if(', 'letter('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
    </div>
    <div id="f-chk" class="note" style="margin:0 0 8px"></div>
    <div id="f-prev"></div>
@@ -2544,10 +2559,10 @@ function formulaDialog(id) {
    <div id="f-uses" class="dim" style="font-size:12px;margin:0 0 6px 24px"></div>
    <label class="row" style="margin:4px 0"><input type="checkbox" id="f-exp" ${it?.export ? 'checked' : ''}> Include in the Brightspace export</label>
    <details style="margin-top:8px"><summary class="muted">How formulas work</summary><div class="help" style="font-size:13px">
-     <p>Start typing a name or a function, or type <code>[</code>, and pick from the suggestions (<kbd>↑</kbd><kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd>). Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
+     <p>Start typing a name or a function, or type <code>[</code>, and pick from the suggestions (<kbd>↑</kbd><kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd>). Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. <code>[Course grade]</code> is the student's course grade as a percentage (only in a column that doesn't count). Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
      <table class="keys">${FX_HELP.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
      <p>Scores are in points. Blank and EX are skipped by sum, avg, min, max and count; any other math with a blank gives a blank, so use <code>ifblank([Exam 1], 0)</code> to treat a blank as 0. Retests aren't applied automatically: <code>max([Exam 1], [Exam 1 Retest])</code>.</p>
-     <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> (leave Out of blank for text).</p></div></details>`;
+     <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> · <code>letter([Course grade])</code> (leave Out of blank for text).</p></div></details>`;
   const draft = d => {
     const max = $('#f-max', d).value.trim(), name = $('#f-name', d).value.trim() || 'New formula';
     const tmp = {...(it || {id: '__fx', retestOf: null}), name, formula: $('#f-fx', d).value, type: max ? 'num' : 'text', max: max ? +max : null, counts: $('#f-counts', d).checked};
@@ -2611,6 +2626,7 @@ function fxAutocomplete(fx, items, cats, onPick) {
     ...FX_HELP.map(([sig, d]) => ({fn: true, name: sig.slice(0, sig.indexOf('(')), sig, d})),
     ...items.map(it => ({name: it.name, d: [isCalc(it) ? 'ƒ formula' : it.type === 'num' ? 'out of ' + it.max : 'comment', it.cat || 'no category'].join(' · ')})),
     ...cats.map(k => { const n = items.filter(x => x.type === 'num' && !isCalc(x) && x.cat === k).length; return {name: k, d: `category · ${plural(n, 'item')}`}; }),
+    ...([...items.map(x => x.name), ...cats].some(n => normN(n) === normN(COURSE_REF)) ? [] : [{name: COURSE_REF, d: 'the student\'s course grade (%) · only in a column that doesn\'t count'}]),
   ];
   let list = [], sel = 0, ctx = null;
   // what's being typed at the caret: a name after an open “[”, or a bare word
@@ -4065,7 +4081,7 @@ function helpDialog() {
     <li><b>Email students</b> in Send emails: pick who's missing an item, scored low, or is at risk, choose a template, and open drafts in your mail app. Nothing is sent automatically.</li>
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
-   <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
+   <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
 }
