@@ -478,6 +478,7 @@ function fixClass(c) {
   if (!G.lt.rules || typeof G.lt.rules !== 'object') G.lt.rules = ltDefRules();
   for (const l of LETTERS) { const r = G.lt.rules[l] ||= {}; if (!r.min || typeof r.min !== 'object') r.min = {}; r.combo ??= null; r.ww ??= null; }
   if (!Array.isArray(G.lt.combo)) G.lt.combo = ['Core', 'Supplementary'];
+  const H = G.lt.handout ||= {}; for (const k of ['title', 'term', 'link']) if (typeof H[k] !== 'string') H[k] = ''; if (!H.fam || typeof H.fam !== 'object') H.fam = {};
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
@@ -951,7 +952,7 @@ function ltTargets(c) {
   const m = new Map(), L = c.grading.lt || {targets: {}};
   for (const it of c.items) {
     if (!isPF(it) || !it.lt || isCalc(it)) continue;
-    const k = ltKey(it.lt); if (!m.has(k)) { const r = L.targets[k] || {}; m.set(k, {code: it.lt, name: r.name || '', group: r.group || '', items: []}); }
+    const k = ltKey(it.lt); if (!m.has(k)) { const r = L.targets[k] || {}; m.set(k, {code: it.lt, name: r.name || '', desc: r.desc || '', group: r.group || '', items: []}); }
     m.get(k).items.push(it);
   }
   return [...m.values()];
@@ -1241,13 +1242,14 @@ h2{margin:0;font-size:20px} h3{font-size:14px;margin:16px 0 6px}
 ul.em{margin:0;padding-left:18px}.sum-foot{color:#777;font-size:10.5px;margin-top:14px}
 .sum{page-break-after:always}.sum:last-child{page-break-after:auto}
 @page{margin:14mm}`;
-function printHTML(title, inner) {
+/* prep(doc) runs in the print window before printing (e.g. to fit pages). */
+function printHTML(title, inner, css = PRINT_CSS, prep = null) {
   const f = document.createElement('iframe');
   f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   document.body.appendChild(f);
   const d = f.contentDocument;
-  d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${PRINT_CSS}</style></head><body>${inner}</body></html>`); d.close();
-  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch {} setTimeout(() => f.remove(), 1500); }, 150);
+  d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}</style></head><body>${inner}</body></html>`); d.close();
+  setTimeout(() => { try { if (prep) prep(d); } catch {} try { f.contentWindow.focus(); f.contentWindow.print(); } catch {} setTimeout(() => f.remove(), 1500); }, 150);
 }
 function focusGrid() { if (S.view === 'grades' && !S.editing && !document.querySelector('dialog[open]')) $('#gridwrap').focus({preventScroll: true}); }
 
@@ -2092,6 +2094,7 @@ function renderCourse() {
       ${lt ? `<label class="ctl" title="Show targets met out of every target in the group, or out of the targets given so far (a mark on any part). Remembered for this class.">Count <select id="cgOf"><option value="all">of all targets</option><option value="given" ${ltSoFar() ? 'selected' : ''}>of targets given so far</option></select></label>` : ''}
       <div class="grow"></div>
       <button class="btn" data-cga="email" ${list.length ? '' : 'disabled'} title="Open Send emails with the students listed here selected">✉ Email these ${list.length}</button>
+      ${lt ? `<button class="btn" data-cga="tracker" ${list.length ? '' : 'disabled'} title="Print the two-page progress tracker for each student listed here (set it up in Set up class → Progress tracker)">Print progress trackers</button>` : ''}
       <button class="btn" data-cga="print" ${list.length ? '' : 'disabled'} title="Print a one-page summary for each student listed here">Print summaries</button>
     </div>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr>
@@ -2176,6 +2179,7 @@ $('#v-course').addEventListener('click', e => {
   if (a) {
     const ids = $('#v-course')._list || [];
     if (a.dataset.cga === 'email') { S.emSel = new Set(ids); const E = cui().em; E.filter = 'all'; E.mode = 'each'; setView('emails'); toast(`${plural(ids.length, 'student')} selected for email`); }
+    else if (a.dataset.cga === 'tracker') printTrackers(c, ids.map(id => stuById(c, id)));
     else printSummaries(c, ids.map(id => stuById(c, id)));
     return;
   }
@@ -2602,6 +2606,100 @@ function moveDialog(c, e, done) {
     }});
 }
 
+/* ================= QR code ================= */
+/* A QR code for a link, drawn as inline SVG (byte mode, error correction M, versions 1–40). Written here because the app can't load
+   outside scripts. Returns the module grid (true = dark), or null if the text is too long. */
+function qrMatrix(text) {
+  const ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
+  const BLK = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
+  const bytes = [...new TextEncoder().encode(text)];
+  const rawBits = v => { let r = (16 * v + 128) * v + 64; if (v >= 2) { const na = Math.floor(v / 7) + 2; r -= (25 * na - 10) * na - 55; if (v >= 7) r -= 36; } return r; };
+  const dataCw = v => Math.floor(rawBits(v) / 8) - ECC[v] * BLK[v];
+  let ver = 1; while (ver <= 40 && 4 + (ver < 10 ? 8 : 16) + bytes.length * 8 > dataCw(ver) * 8) ver++;
+  if (ver > 40) return null;
+  // data bits: byte mode, count, bytes, terminator, padding
+  const bits = [], put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+  put(4, 4); put(bytes.length, ver < 10 ? 8 : 16); for (const b of bytes) put(b, 8);
+  const cap = dataCw(ver) * 8; put(0, Math.min(4, cap - bits.length)); put(0, (8 - bits.length % 8) % 8);
+  for (let p = 0xEC; bits.length < cap; p ^= 0xEC ^ 0x11) put(p, 8);
+  const cw = []; for (let i = 0; i < bits.length; i += 8) cw.push(bits.slice(i, i + 8).reduce((a, b) => a << 1 | b, 0));
+  // Reed–Solomon error correction per block, then interleave
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z; };
+  const deg = ECC[ver], div = new Array(deg).fill(0); div[deg - 1] = 1;
+  for (let i = 0, root = 1; i < deg; i++) { for (let j = 0; j < deg; j++) { div[j] = mul(div[j], root); if (j + 1 < deg) div[j] ^= div[j + 1]; } root = mul(root, 2); }
+  const rem = data => { const r = new Array(deg).fill(0); for (const b of data) { const f = b ^ r.shift(); r.push(0); div.forEach((d, i) => { r[i] ^= mul(d, f); }); } return r; };
+  const nb = BLK[ver], raw = Math.floor(rawBits(ver) / 8), nShort = nb - raw % nb, shortLen = Math.floor(raw / nb), blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) { const dat = cw.slice(k, k + shortLen - deg + (i < nShort ? 0 : 1)); k += dat.length; const e = rem(dat); if (i < nShort) dat.push(0); blocks.push(dat.concat(e)); }
+  const all = []; for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - deg || j >= nShort) all.push(b[i]); });
+  // function patterns
+  const n = ver * 4 + 17, M = Array.from({length: n}, () => new Array(n).fill(false)), F = Array.from({length: n}, () => new Array(n).fill(false));
+  const set = (x, y, d) => { M[y][x] = d; F[y][x] = true; };
+  for (let i = 0; i < n; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [n - 4, 3], [3, n - 4]]) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const x = cx + dx, y = cy + dy, d = Math.max(Math.abs(dx), Math.abs(dy)); if (x >= 0 && x < n && y >= 0 && y < n) set(x, y, d !== 2 && d !== 4);
+  }
+  if (ver > 1) {
+    const na = Math.floor(ver / 7) + 2, step = ver === 32 ? 26 : Math.ceil((ver * 4 + 4) / (na * 2 - 2)) * 2, pos = [6];
+    for (let p = n - 7; pos.length < na; p -= step) pos.splice(1, 0, p);
+    for (let i = 0; i < na; i++) for (let j = 0; j < na; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === na - 1) || (i === na - 1 && j === 0)) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(pos[i] + dx, pos[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+  }
+  const format = mask => {
+    const d = mask; let r = d; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);   // level M = 00
+    const b = ((d << 10) | r) ^ 0x5412, g = i => ((b >>> i) & 1) === 1;
+    for (let i = 0; i <= 5; i++) set(8, i, g(i));
+    set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, g(i));
+    for (let i = 0; i < 8; i++) set(n - 1 - i, 8, g(i));
+    for (let i = 8; i < 15; i++) set(8, n - 15 + i, g(i));
+    set(8, n - 8, true);
+  };
+  format(0);
+  if (ver >= 7) {
+    let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+    const b = ver << 12 | r;
+    for (let i = 0; i < 18; i++) { const d = ((b >>> i) & 1) === 1, a = n - 11 + i % 3, c = Math.floor(i / 3); set(a, c, d); set(c, a, d); }
+  }
+  // codewords in the zigzag
+  let k = 0;
+  for (let right = n - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let v = 0; v < n; v++) for (let j = 0; j < 2; j++) {
+      const x = right - j, y = ((right + 1) & 2) === 0 ? n - 1 - v : v;
+      if (!F[y][x] && k < all.length * 8) { M[y][x] = ((all[k >>> 3] >>> (7 - (k & 7))) & 1) === 1; k++; }
+    }
+  }
+  // the mask with the lowest penalty
+  const MASKS = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, x => x % 3 === 0, (x, y) => (x + y) % 3 === 0, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+    (x, y) => x * y % 2 + x * y % 3 === 0, (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+  const flip = m => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!F[y][x] && MASKS[m](x, y)) M[y][x] = !M[y][x]; };
+  const penalty = () => {
+    let p = 0, dark = 0;
+    const lines = [];
+    for (let i = 0; i < n; i++) { lines.push(M[i].map(Number).join('')); lines.push(M.map(r => Number(r[i])).join('')); }
+    for (const l of lines) {
+      for (const run of l.match(/0{5,}|1{5,}/g) || []) p += run.length - 2;
+      p += 40 * ((('0000' + l + '0000').match(/(?=(00001011101|10111010000))/g) || []).length);
+    }
+    for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) { const c = M[y][x]; if (c === M[y][x + 1] && c === M[y + 1][x] && c === M[y + 1][x + 1]) p += 3; }
+    for (const r of M) for (const c of r) if (c) dark++;
+    return p + 10 * Math.floor(Math.abs(dark * 20 - n * n * 10) / (n * n));
+  };
+  let best = 0, bestP = Infinity;
+  for (let m = 0; m < 8; m++) { flip(m); format(m); const p = penalty(); if (p < bestP) { bestP = p; best = m; } flip(m); }
+  flip(best); format(best);
+  return M;
+}
+/* The QR code as an SVG (4-module quiet zone), sized by the caller. */
+function qrSVG(text, cls = '') {
+  const M = qrMatrix(text); if (!M) return '';
+  const n = M.length, q = 4; let d = '';
+  M.forEach((r, y) => r.forEach((on, x) => { if (on) d += `M${x + q} ${y + q}h1v1h-1z`; }));
+  return `<svg class="${cls}" viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges" role="img" aria-label="QR code for ${esc(text)}"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
 /* ================= Student summary ================= */
 function summaryInner(c, s, CG) {
   CG ||= computeCourse(c);
@@ -2665,12 +2763,160 @@ function openSummary(sid, order) {
     buttons: [{label: '‹ Previous', id: 'sumPrev', left: 'first', onClick: d => { step(-1, d); return false; }}, {label: 'Next ›', id: 'sumNext', left: true, onClick: d => { step(1, d); return false; }},
       {label: '🕘 History', onClick: () => { historyDialog({sid: cur}); }},
       {label: '✉ Email this student', onClick: () => { S.emSel = new Set([cur]); const E = cui().em; E.filter = 'all'; E.mode = 'each'; setView('emails'); }},
+      ...(isLT(c) ? [{label: 'Print tracker', onClick: () => { printTrackers(c, [stuById(c, cur)]); return false; }}] : []),
       {label: 'Print', onClick: () => { printSummaries(c, [stuById(c, cur)]); return false; }}, {label: 'Close', primary: true}],
     onOpen: d => { paint(d); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
 }
 function printSummaries(c, list) {
   const CG = computeCourse(c);
   printHTML(`${c.name} student summaries`, list.filter(Boolean).map(s => summaryInner(c, s, CG)).join(''));
+}
+
+/* ---- progress tracker (learning-target classes) ---- */
+/* A two-page checklist per student, like the course's LaTeX progress tracker: every target with its description and ◯ worksheet /
+   ☐ exam marks (✓ when credited), grouped by family (the code's letters: L, DM, DS…), then a progress grid built from the letter
+   rules. Printed through the browser (Save as PDF). */
+const ltFam = code => (String(code).match(/^[A-Za-z]+/) || [''])[0].toUpperCase();
+function ltFamilies(c) {
+  const m = new Map(); for (const t of ltTargets(c)) { const f = ltFam(t.code); if (!m.has(f)) m.set(f, []); m.get(f).push(t); }
+  return [...m].map(([f, ts]) => ({f, ts}));
+}
+const hoTitle = c => c.grading.lt.handout.title.trim() || `${c.name}: Learning targets checklist`;
+const ltCoreGroup = c => c.grading.lt.groups.find(g => /core/i.test(g)) || '';
+const TP_CHK = '<path d="M5.4 10.4l3.1 3.3 6.1-7.6" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>';
+const tpCirc = on => `<svg class="tp-i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.4" fill="none" stroke="#000" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
+const tpBox = on => `<svg class="tp-i" viewBox="0 0 20 20"><rect x="1.6" y="1.6" width="16.8" height="16.8" fill="none" stroke="#000" stroke-width="1.4"/>${on ? TP_CHK : ''}</svg>`;
+const TRACKER_CSS = `@page{size:letter;margin:.5in .75in}
+*{box-sizing:border-box}
+body{margin:0;color:#000;font:10.5pt/1.3 Palatino,"Palatino Linotype","Book Antiqua",Georgia,serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sans,.tp-run,.tp-head,.tp-msg,.tp-warn,.tp-grid,.tp-ws{font-family:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif}
+.tp{width:7in;height:9.94in;overflow:hidden;display:flex;flex-direction:column;break-after:page;page-break-after:always}
+.tp:last-child{break-after:auto;page-break-after:auto}
+.tp-run{display:flex;justify-content:space-between;font-size:.95em;margin-bottom:.3in}
+.tp-head{display:flex;justify-content:space-between;align-items:flex-end;gap:.2in;margin-bottom:.2in}
+.tp-title{font-size:1.75em;font-weight:600;line-height:1.25}
+.tp-who{font-size:1.1em;width:2.6in;line-height:1.5}
+.tp-warn{color:#c00;font-weight:700;font-size:1.1em;margin:0 0 .35em}
+.tp-msg{font-size:1.02em;margin:0 0 .5em;padding-left:1.1em}.tp-msg li{margin:.1em 0}
+.tp-intro{display:flex;justify-content:space-between;gap:.25in;align-items:flex-start}
+.tp-link{font-family:Menlo,Consolas,monospace;font-size:.88em;word-break:break-all}
+.tp-qr{width:.85in;height:.85in;flex:none}
+.tp-legend{text-align:justify;margin:.45em 0 .2em}
+.tp-i{width:1.6em;height:1.6em;vertical-align:-.5em}
+.tp-fams{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:.16in}
+.tp-fam{width:100%;border-collapse:collapse}
+.tp-fam th{font-weight:400;text-align:left;border-bottom:1px solid #000;padding:0 0 1px}
+.tp-fam th.tp-ws{width:.34in;text-align:center;font-size:.95em}
+.tp-fam td{vertical-align:middle;padding:2px .12in 2px 0;text-align:justify}
+.tp-fam td.tp-m{padding:2px 0;text-align:center;width:.34in}
+.tp-hw{font-size:1.25em;margin:.12in 0 .04in}
+.tp-grid{width:100%;border-collapse:collapse;font-size:.95em}
+.tp-grid th,.tp-grid td{border:1px solid #000;padding:5px 6px;vertical-align:middle;text-align:left;font-weight:400}
+.tp-grid th:first-child,.tp-grid td:first-child{width:1.45in}
+.tp-named{display:flex;flex-wrap:wrap;gap:3px 12px}.tp-named span{min-width:.78in;text-align:right;white-space:nowrap}
+.tp-boxes{margin-top:3px;white-space:nowrap}.tp-boxes .tp-i{margin-right:2px}
+.tp-sm{font-size:.88em}`;
+/* Move whole families from page 1 to page 2 until page 1 fits (and back if page 2 overflows), then shrink the text of a page that
+   still doesn't fit. Runs in the print window, where the pages have their real size. */
+function fitTracker(d) {
+  const over = p => p.scrollHeight > p.clientHeight + 1;
+  for (const p1 of d.querySelectorAll('.tp.p1')) {
+    const p2 = p1.nextElementSibling, f1 = p1.querySelector('.tp-fams'), f2 = p2.querySelector('.tp-fams');
+    while (over(p1) && f1.children.length > 1) f2.prepend(f1.lastElementChild);
+    while (!over(p1) && over(p2) && f2.children.length > 1) { f1.append(f2.firstElementChild); if (over(p1)) { f2.prepend(f1.lastElementChild); break; } }
+    for (const p of [p1, p2]) for (let s = 100; over(p) && s > 70;) { s -= 4; p.style.fontSize = s + '%'; }
+  }
+}
+/* One student's two pages (s null: a blank copy to hand out). */
+function trackerHTML(c, s, CG) {
+  const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
+  const mark = (it) => s ? getG(c, s.id, it.id) === '1' : false;
+  const fams = ltFamilies(c).map(({f, ts}) => `<table class="tp-fam"><thead><tr><th>${esc('Group ' + f + (H.fam[f] ? ': ' + H.fam[f] : ''))}</th><th class="tp-ws">WS</th><th class="tp-ws">EX</th></tr></thead><tbody>${ts.map(t => {
+    const ws = t.items.filter(it => it.part === 'worksheet'), ex = t.items.filter(it => it.part !== 'worksheet');
+    return `<tr><td><b class="sans">${esc(t.code)}${core && t.group === core ? '*' : ''}</b>: ${esc(t.desc || t.name)}</td><td class="tp-m">${ws.map(it => tpCirc(mark(it))).join('')}</td><td class="tp-m">${ex.map(it => tpBox(mark(it))).join('')}</td></tr>`;
+  }).join('')}</tbody></table>`);
+  // first guess at the split (fitTracker corrects it in the print window): about 34 lines on page 1
+  const weight = h => 2 + (h.match(/<tr>/g) || []).length + Math.floor(h.replace(/<[^>]+>/g, '').length / 105);
+  let used = 0, cut = fams.length; for (let i = 0; i < fams.length; i++) { used += weight(fams[i]); if (used > 34 && i > 0) { cut = i; break; } }
+  // the message: why they're at risk, need a retest or are on Watch ({why}); the average's own warning is shown in red instead
+  const P = c.grading.pass, need = +L.rules[P]?.ww || 0, low = !!(x && L.ww && need > 0 && x.ww != null && x.ww < need);
+  const why = r ? whyLines(r).filter(t => !(low && t.startsWith(wwName(c) + ' ') && t.includes(' below the '))) : [];
+  const name = s ? plainName(s) : '', date = new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'});
+  const page1 = `<section class="tp p1"><div class="tp-run"><span></span><span>Page 1 of 2</span></div>
+    <div class="tp-head"><div class="tp-title">${esc(title)}${H.term ? '<br>' + esc(H.term) : ''}</div><div class="tp-who">${esc(name)}${s?.email ? '<br>' + esc(s.email) : ''}</div></div>
+    ${low ? `<div class="tp-warn">Warning: your ${esc(wwName(c))} grade is currently too low to pass the course with a grade of ${esc(P)}.</div>` : ''}
+    ${why.length ? `<ul class="tp-msg">${why.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <div class="tp-intro"><div>${s ? `Last updated: ${esc(date)}` : ''}${H.link ? `${s ? '<br><br>' : ''}To sign up to retest on learning targets, use this link or QR code:<br><span class="tp-link">${esc(H.link)}</span>` : ''}</div>${H.link ? qrSVG(H.link, 'tp-qr') : ''}</div>
+    <p class="tp-legend">A ${tpCirc(true)} mark shows you've shown proficiency on a worksheet. A ${tpBox(true)} mark shows you've shown proficiency on an exam.${core ? ` Learning targets marked with an asterisk <b class="sans">*</b> are ${esc(core)} learning targets.` : ''} See the syllabus for more details.</p>
+    <div class="tp-fams">${fams.slice(0, cut).join('')}</div></section>`;
+  // progress grid: a column per letter that has a rule (D → A), a row for the average and for each group the rules use
+  const lets = [...LETTERS].reverse().filter(l => !ltRuleEmpty(c, l)), T = ltTargets(c);
+  const boxes = (k, on) => k > 0 ? `<div class="tp-boxes">${Array.from({length: k}, (_, i) => tpBox(i < on)).join('')}</div>` : '';
+  const rows = [];
+  if (L.ww && lets.some(l => +L.rules[l].ww > 0)) rows.push(`<tr><td>${esc(wwName(c))} needed</td>${lets.map(l => { const n = +L.rules[l].ww; return `<td>${n > 0 ? `≥ ${n}%${x && x.ww != null && x.ww >= n ? ' ✓' : ''}` : ''}</td>`; }).join('')}</tr>`);
+  for (const g of L.groups) {
+    const ts = T.filter(t => t.group === g), tot = ts.length, th = lets.map(l => +L.rules[l].min[g] || 0); if (!tot || !th.some(n => n > 0)) continue;
+    const met = x ? x.cnt[g].met : 0, label = `<td>${esc(g)} learning targets</td>`, first = th.findIndex(n => n > 0);
+    if (th.every(n => !n || n >= tot)) {   // every target needed: name them
+      rows.push(`<tr>${label}${lets.slice(0, first).map(() => '<td></td>').join('')}<td colspan="${lets.length - first}"><div class="tp-sm">All ${tot} needed for a ${esc(lets[first])} or higher</div><div class="tp-named">${ts.map(t => `<span>${esc(t.code)} ${tpBox(s && ltState(c, s.id, t) === 'met')}</span>`).join('')}</div></td></tr>`);
+      continue;
+    }
+    let prev = 0; const top = Math.max(...th);
+    rows.push(`<tr>${label}${th.map((n, i) => {
+      if (!n) return '<td></td>';
+      const k = Math.max(0, n - prev), on = Math.min(k, Math.max(0, met - prev)); prev = Math.max(prev, n);
+      const opt = i === th.length - 1 && tot > top ? `<div class="tp-sm" style="margin-top:4px">Optional</div>${boxes(tot - top, Math.max(0, met - top))}` : '';
+      return `<td>${n >= tot ? '=' : '≥'} ${n}${boxes(k, on)}${opt}</td>`;
+    }).join('')}</tr>`);
+  }
+  if (L.combo.length && lets.some(l => +L.rules[l].combo > 0)) {
+    const have = x ? L.combo.reduce((a, g) => a + (x.cnt[g]?.met || 0), 0) : 0;
+    rows.push(`<tr><td>${esc(L.combo.join(' + '))} combined${s ? `<div class="tp-sm">You have ${have}</div>` : ''}</td>${lets.map(l => { const n = +L.rules[l].combo; return `<td>${n > 0 ? `≥ ${n}${s && have >= n ? ' ✓' : ''}` : ''}</td>`; }).join('')}</tr>`);
+  }
+  const page2 = `<section class="tp p2"><div class="tp-run"><span>${esc(title)}${name ? ' – ' + esc(name) : ''}</span><span>Page 2 of 2</span></div>
+    <div class="tp-fams">${fams.slice(cut).join('')}</div>
+    ${L.ww ? `<div class="tp-hw">Current ${esc(wwName(c))} grade: ${x && x.ww != null ? Math.round(x.ww) + '%' : ''}</div>` : ''}
+    ${lets.length ? `<table class="tp-grid"><thead><tr><th>Progress grid</th>${lets.map(l => `<th>Grade ${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : ''}</section>`;
+  return page1 + page2;
+}
+/* Print the trackers for these students (or one blank copy when list is empty). */
+function printTrackers(c, list) {
+  const CG = computeCourse(c), ss = list.filter(Boolean);
+  printHTML(hoTitle(c), ss.length ? ss.map(s => trackerHTML(c, s, CG)).join('') : trackerHTML(c, null, CG), TRACKER_CSS, fitTracker);
+}
+/* Set up class → Progress tracker card: what the printed tracker says (targets classes). */
+function handoutCardHTML(c) {
+  if (!isLT(c) || !ltTargets(c).length) return '';
+  const H = c.grading.lt.handout, F = ltFamilies(c), noDesc = ltTargets(c).filter(t => !t.desc).length;
+  return `<div class="card" id="hoCard"><div class="row"><h2>Progress tracker</h2><span class="muted">printed checklist</span><div class="grow"></div>
+      <button class="btn" data-act="hoblank" title="Print one tracker without a name or marks, to hand out">Print a blank copy</button>
+      <button class="btn" data-act="hoall" title="Print a two-page tracker for every active student (Save as PDF in the print window)">Print for every student</button></div>
+    <p class="sub">Two pages per student: every learning target with its description and ◯ worksheet / ☐ exam marks (✓ when credited), grouped by the letters of its code, then a progress grid from the letter rules. It also shows the student's <b>{why}</b> reasons and a red warning when ${esc(wwName(c))} is below the ${esc(c.grading.pass)} minimum. Also on Course grades (<b>Print progress trackers</b>) and in each student's summary.</p>
+    <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+      <label class="ctl">Title <input type="text" data-ho="title" value="${esc(H.title)}" placeholder="${esc(c.name)}: Learning targets checklist" style="width:330px"></label>
+      <label class="ctl">Term <input type="text" data-ho="term" value="${esc(H.term)}" placeholder="e.g. Fall 2026" style="width:130px"></label>
+      <label class="ctl" title="Shown with a QR code, which the app draws itself (nothing is sent anywhere)">Retest sign-up link <input type="url" data-ho="link" value="${esc(H.link)}" placeholder="https://…" style="width:300px"></label>
+      ${H.link ? `<span title="QR code for ${esc(H.link)}" style="display:inline-block;width:64px;height:64px">${qrSVG(H.link)}</span>` : ''}
+    </div>
+    <h3>Group headings</h3>
+    <div class="tblwrap" style="max-height:none"><table class="list"><tbody>${F.map(({f, ts}) => `<tr><td style="width:60px"><b>Group ${esc(f)}</b></td><td><input type="text" data-hofam="${esc(f)}" value="${esc(H.fam[f] || '')}" placeholder="e.g. I can calculate, use, and explain the idea of…" style="width:100%" aria-label="Heading for group ${esc(f)}"></td><td class="muted" style="width:1%;white-space:nowrap">${esc(ts.map(t => t.code).join(', '))}</td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="hodesc" title="A CSV with a Name column (the target code, e.g. L1) and a Description column, like learningtargets.csv">Import descriptions…</button>
+      <span class="muted">${noDesc ? `<span class="warn">${plural(noDesc, 'target')} without a description</span> (the name is used, else just the code).` : 'Every target has a description.'} Edit them in Learning targets above.</span>
+      <input type="file" id="hoDescFile" accept=".csv,.txt,text/csv" hidden></div></div>`;
+}
+/* Descriptions from a CSV: the column named Name (or Code / Target) and the column named Description. */
+function importLtDescs(c, text) {
+  const rows = parseCSV(text).filter(r => r.some(x => x.trim()));
+  const h = (rows[0] || []).map(x => x.trim().toLowerCase()), ci = h.findIndex(x => ['name', 'code', 'target', 'learning target'].includes(x)), di = h.findIndex(x => x.startsWith('desc'));
+  if (ci < 0 || di < 0) { toast('Expected a Name (target code) column and a Description column', {warn: true}); return; }
+  const T = new Map(ltTargets(c).map(t => [ltKey(t.code), t])), L = c.grading.lt; let n = 0; const other = [];
+  for (const r of rows.slice(1)) {
+    const code = (r[ci] || '').trim(), d = (r[di] || '').trim().replace(/\s+/g, ' '); if (!code || !d) continue;
+    const t = T.get(ltKey(code)); if (!t) { other.push(code); continue; }
+    (L.targets[ltKey(code)] ||= {code: t.code, name: '', group: ''}).desc = d; n++;
+  }
+  courseChanged(); renderSetup();
+  toast(`Descriptions for ${plural(n, 'target')}${other.length ? ` · not in this class: ${other.join(', ')}` : ''}`);
 }
 
 /* ================= Set up class view ================= */
@@ -2698,6 +2944,7 @@ function renderSetup() {
   v.innerHTML = `<div class="cards stack">
    ${courseCardHTML(c)}
    ${ltCardHTML(c)}
+   ${handoutCardHTML(c)}
    <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn" data-act="addfx" title="A column calculated from other items, e.g. the best of an exam and its retest">ƒ Add formula column</button><button class="btn primary" data-act="add">＋ Add item</button></div>
      <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in. Comments and shown-only formula columns can have <b>No category</b>; a points item without one doesn't count once weights are set.</p>
      ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts(null, NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
@@ -2772,7 +3019,8 @@ function ltCardHTML(c) {
   const rows = T.map(t => {
     const met = act.filter(s => ltState(c, s.id, t) === 'met').length;
     return `<tr data-lt="${esc(ltKey(t.code))}"><td><b>${esc(t.code)}</b></td>
-      <td><input type="text" data-ltn value="${esc(t.name)}" placeholder="optional, e.g. Limits graphically" style="width:100%;min-width:160px" aria-label="Name of ${esc(t.code)}"></td>
+      <td><input type="text" data-ltn value="${esc(t.name)}" placeholder="optional, e.g. Limits graphically" style="width:100%;min-width:140px" aria-label="Name of ${esc(t.code)}"></td>
+      <td><input type="text" data-ltd value="${esc(t.desc)}" placeholder="I can… (for the progress tracker)" style="width:100%;min-width:260px" aria-label="Description of ${esc(t.code)}" title="${esc(t.desc)}"></td>
       <td><select data-ltg aria-label="Group of ${esc(t.code)}"><option value="" ${t.group ? '' : 'selected'}>No group</option>${groups.map(g => `<option ${g === t.group ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></td>
       <td>${t.items.map(it => `<span title="${esc(it.name)}">${esc(ltPartLabel(it))}</span>`).join(' · ')}</td>
       <td class="r" title="Active students with credit on every part">${met}/${act.length}</td></tr>`;
@@ -2780,8 +3028,8 @@ function ltCardHTML(c) {
   return `<div class="card" id="ltCard"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')}</span></div>
     <p class="sub">Credit items with the same code (L1, DA4a, FTC3) are the parts of one learning target, usually a worksheet and an exam. A target is <b>met</b> when every part has credit. The code and part come from the item's name; change them by editing the item. Put each target in a group (worksheet-only targets start in Non-testing).</p>
     <label class="ctl" style="margin:0 0 10px" title="Separate the groups with commas. Renaming one here (same number of groups) renames it on its targets.">Groups <input type="text" data-ltgroups value="${esc(L.groups.join(', '))}" style="width:340px"></label>
-    <div class="tblwrap" style="max-height:420px"><table class="list"><thead><tr><th>Target</th><th>Name</th><th>Group</th><th>Parts</th><th class="r">Met</th></tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="5" class="muted">${groups.map(g => `${esc(g)} ${n(g)}`).join(' · ')}${n('') ? ` · <span class="warn">No group ${n('')}</span>` : ''}</td></tr></tfoot></table></div></div>`;
+    <div class="tblwrap" style="max-height:420px"><table class="list"><thead><tr><th>Target</th><th>Name</th><th title="Printed on the progress tracker">Description</th><th>Group</th><th>Parts</th><th class="r">Met</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td colspan="6" class="muted">${groups.map(g => `${esc(g)} ${n(g)}`).join(' · ')}${n('') ? ` · <span class="warn">No group ${n('')}</span>` : ''}</td></tr></tfoot></table></div></div>`;
 }
 function courseChanged() { DB.editsSinceBackup++; save(); }
 /* Re-render after a change without losing the field that Tab just moved to. */
@@ -2790,7 +3038,7 @@ function keepFocus(root, fn) {
     const a = document.activeElement; let sel = null;
     if (a && root.contains(a)) {
       const tr = a.closest('tr[data-kid]'), lr = a.closest('tr[data-lt]');
-      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs', 'data-ltn', 'data-ltg', 'data-ltgroups', 'data-ltr', 'data-ltk', 'data-ltww'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
+      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs', 'data-ltn', 'data-ltd', 'data-ltg', 'data-ho', 'data-hofam', 'data-ltgroups', 'data-ltr', 'data-ltk', 'data-ltww'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
       if (attrs) sel = (tr ? `tr[data-kid="${tr.dataset.kid}"] ` : lr ? `tr[data-lt="${CSS.escape(lr.dataset.lt)}"] ` : '') + attrs;
     }
     fn();
@@ -2827,11 +3075,14 @@ $('#v-setup').addEventListener('change', e => {
   }
   if (t.matches('[data-ltcombo]')) { const g = t.dataset.ltcombo; G.lt.combo = t.checked ? [...new Set([...G.lt.combo, g])] : G.lt.combo.filter(x => x !== g); courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.matches('[data-ltww]')) { G.lt.ww = t.value; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
+  if (t.matches('[data-ho]')) { G.lt.handout[t.dataset.ho] = t.value.trim(); courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
+  if (t.matches('[data-hofam]')) { const f = t.dataset.hofam, v = t.value.trim(); if (v) G.lt.handout.fam[f] = v; else delete G.lt.handout.fam[f]; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
+  if (t.id === 'hoDescFile') { const f = t.files[0]; t.value = ''; if (f) f.text().then(x => importLtDescs(c, x)); return; }
   const ltr = t.closest('tr[data-lt]');
-  if (ltr && (t.matches('[data-ltn]') || t.matches('[data-ltg]'))) {
+  if (ltr && (t.matches('[data-ltn]') || t.matches('[data-ltg]') || t.matches('[data-ltd]'))) {
     const code = ltTargets(c).find(x => ltKey(x.code) === ltr.dataset.lt)?.code || ltr.dataset.lt;
     const r = G.lt.targets[ltr.dataset.lt] ||= {code, name: '', group: ''};
-    if (t.matches('[data-ltn]')) r.name = t.value.trim(); else r.group = t.value;
+    if (t.matches('[data-ltn]')) r.name = t.value.trim(); else if (t.matches('[data-ltd]')) r.desc = t.value.trim().replace(/\s+/g, ' '); else r.group = t.value;
     courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
   }
   if (t.matches('[data-ltgroups]')) {
@@ -2860,6 +3111,9 @@ $('#v-setup').addEventListener('click', e => {
   else if (a === 'edit') itemDialog(tr.dataset.id);
   else if (a === 'up' || a === 'down') moveItemBy(c, tr.dataset.id, a === 'up' ? (e.shiftKey ? -1e6 : -1) : (e.shiftKey ? 1e6 : 1), a);
   else if (a === 'byname') assignByNameDialog(c);
+  else if (a === 'hoall') printTrackers(c, c.students.filter(s => !s.dropped).sort(cmpName));
+  else if (a === 'hoblank') printTrackers(c, []);
+  else if (a === 'hodesc') $('#hoDescFile').click();
   else if (a === 'selclear') { S.itemSel.clear(); renderSetupKeep(); }
   else if (a === 'sadd') studentDialog(null);
   else if (a === 'sedit') studentDialog(tr.dataset.sid);
@@ -3496,6 +3750,8 @@ function stuScores(c, r) {
   if (r.pct == null) return '';
   return [`Course grade ${fmtPct(r.pct)} (${r.letter})`, ...r.cats.filter(x => x.pct != null && +x.k.weight > 0).map(x => `${x.k.name} ${fmtPct(x.pct)}`)].join(' · ');
 }
+/* {why}: the status reasons, with a missing-items reason naming the items. */
+const whyLines = r => [...r.reasons, ...r.watch].map(x => x.replace(/^(\d+ missing items?)$/, (m, a) => `${a}: ${r.missing.map(i => i.name).join(', ')}`));
 function stuMap(c, s, E, CG) {
   const it = emItem(c, E), r = CG.res.get(s.id), v = it && it.type !== 'avg' && it.type !== 'mcount' ? getG(c, s.id, it.id) : '';
   const ev = it ? emVal(c, s, it, CG) : null;
@@ -3505,7 +3761,7 @@ function stuMap(c, s, E, CG) {
     percent: ev && ev.pct != null ? r1(ev.pct).replace(/\.0$/, '') + '%' : '',
     course: r.pct == null ? '' : r.lt ? ltCountsTxt(c, r) : fmtPct(r.pct), letter: r.pct != null ? r.letter : '',
     missing: r.missing.map(i => i.name).join(', ') || 'none',
-    scores: stuScores(c, r), why: [...r.reasons, ...r.watch].map(x => '\n- ' + x.replace(/^(\d+ missing items?)$/, (m, a) => `${a}: ${r.missing.map(i => i.name).join(', ')}`)).join(''),
+    scores: stuScores(c, r), why: whyLines(r).map(x => '\n- ' + x).join(''),
     targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
     ...DB.me, special: (c.special || '').trim()};
 }
@@ -4727,7 +4983,7 @@ function helpDialog() {
     <li><b>Email students</b> in Send emails: pick who's missing an item, scored low, or is at risk, choose a template, and open drafts in your mail app. Nothing is sent automatically.</li>
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
-   <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs. On Course grades, <b>Needs retest</b> marks students short of passing by fewer targets than the At risk rule (2 unless changed), so a retest or resubmission fixes it; <b>Count</b> can show targets met out of those given so far.</p>
+   <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs. On Course grades, <b>Needs retest</b> marks students short of passing by fewer targets than the At risk rule (2 unless changed), so a retest or resubmission fixes it; <b>Count</b> can show targets met out of those given so far. For a printed two-page checklist per student (descriptions, ◯ worksheet / ☐ exam marks, progress grid, retest QR code), set up <b>Progress tracker</b> in Set up class, then use <b>Print progress trackers</b> on Course grades.</p>
    <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd>, <kbd>C</kbd> or <kbd>Z</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down (<kbd>Z</kbd> and <kbd>X</kbd> sit side by side). To enter one exam's targets student by student, pick Exam and the targets, and check <b>Enter across →</b>: each mark moves to the student's next column, then the next student; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}. <b>Statistics</b> shows course progress (letters, who is one step from the next letter, targets met per group), every target, one target's students with emails for who hasn't met it, and a retest planning table.</p>
    <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
