@@ -116,8 +116,8 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .grid td.hasnote::before{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 9px 9px 0;border-color:transparent var(--amber) transparent transparent}
 .grid td.active{outline:2px solid var(--accent);outline-offset:-2px;background-color:rgba(91,157,255,.13)}
 .grid td.changed.active{background:linear-gradient(rgba(91,157,255,.12),rgba(91,157,255,.12)),var(--chg)}
-.grid tr.actrow th.stu{box-shadow:inset 3px 0 0 var(--accent);color:#fff}
-.grid th.actcol{box-shadow:inset 0 -3px 0 var(--accent)}
+.grid tr.actrow th.stu,.grid th.actcol{background:var(--accent);color:#0e1015}
+.grid tr.actrow th.stu *,.grid th.actcol *{color:#0e1015!important}
 .grid tr.dropped th.stu .nm{text-decoration:line-through;color:var(--dim)}
 .grid td.editing{padding:0;outline:2px solid var(--accent);outline-offset:-2px}
 .cellin{width:100%;height:100%;border:0!important;border-radius:0!important;background:#0b1a33!important;padding:0 8px!important;text-align:inherit;box-shadow:none!important}
@@ -305,6 +305,7 @@ details summary{cursor:pointer}
       <span style="position:relative"><button class="btn small" id="missBtn" aria-haspopup="true" title="List only the students who still need a grade: those with a blank in the items you check (or anything missing). Handy for chasing late work.">Only missing ▾</button><div class="colsmenu" id="missMenu" hidden></div></span>
       <label class="ctl" id="protectCtl" hidden title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect"> <span id="protectLbl">Protect credit</span></label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
+      <label class="ctl" title="After you enter a value, go to the next cell in the same student's row (columns on screen, skipping formula and read-only columns), then to the next student's first cell. For entering several columns at once, like every target on one exam. With Move finished students, a student is finished when every column on screen has a value. Remembered for this class."><input type="checkbox" id="across"> Enter across →</label>
       <label class="ctl" id="droppedCtl" title="Also list students marked dropped (dimmed). Their grades are kept; they're left out of exports and class statistics."><input type="checkbox" id="showDropped"> Show dropped</label>
       <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
       <button class="btn small ghost" id="clearF" title="Clear both searches, the category and learning-target chips, Worksheet / Exam, Only missing and Show dropped. Hidden columns stay hidden (use Columns ▾).">Clear filters</button>
@@ -1340,11 +1341,14 @@ function computeVis() {
   }
   // Move finished students to the bottom: a stable split on the current column (the selected cell's), keeping the sort within each group
   S.moveDone = DB.ui.moveDone !== false; clearTimeout(reorderT); S.pendingReorder = false;
-  S.splitIid = null; S.splitFin = new Set(); S.firstDone = null;
+  S.splitIid = null; S.splitFin = new Set(); S.firstDone = null; S.across = !!cui()?.across;
+  S.vis = {stu, items};
   if (S.moveDone && items.length) {
-    const iid = items.some(i => i.id === S.act.iid) ? S.act.iid : items[0].id;
-    const fin = stu.filter(s => getG(c, s.id, iid) !== ''), unf = stu.filter(s => getG(c, s.id, iid) === '');
-    stu = [...unf, ...fin]; S.splitIid = iid; S.splitFin = new Set(fin.map(s => s.id));
+    // entering across: a student is finished when every column on screen that takes a value has one; otherwise just the current column
+    const iid = S.across ? null : items.some(i => i.id === S.act.iid) ? S.act.iid : items[0].id;
+    const done = s => iid ? getG(c, s.id, iid) !== '' : rowDone(c, s.id);
+    const fin = stu.filter(done), unf = stu.filter(s => !done(s));
+    stu = [...unf, ...fin]; S.splitIid = iid || 'row'; S.splitFin = new Set(fin.map(s => s.id));
     if (unf.length && fin.length) S.firstDone = fin[0].id;
   }
   S.vis = {stu, items}; S.sortStale = false;
@@ -1381,7 +1385,7 @@ function cellHTML(c, s, it) {
   // scores are colored like the Course column: by the class's letter cutoffs, passing grade and Watch margin
   if (it.type === 'num' && isScore(v) && +it.max > 0) cl += ' ' + gradeCls(c, +v / +it.max * 100);
   if (it.type === 'num' && isScore(v) && +v > +it.max) { cl += ' over'; tips.push(isPF(it) ? 'Not a credit mark: type 1 (credit) or 0 (no credit)' : `Above the maximum (${it.max})`); }
-  if (isPF(it)) { cl += ' pf'; tips.push(v === '1' ? 'Credit' : v === '0' ? 'Attempted, no credit' : v === '' ? 'Not attempted. 1 or C: credit · 0 or X: no credit · Space: cycle' : ''); }
+  if (isPF(it)) { cl += ' pf'; tips.push(v === '1' ? 'Credit' : v === '0' ? 'Attempted, no credit' : v === '' ? 'Not attempted. 1, C or Z: credit · 0 or X: no credit · Space: credit, or take it back' : ''); }
   if (it.type === 'text' && v) tips.push(v);
   if (note) { cl += ' hasnote'; tips.push('Note: ' + note.text); }
   return `<td class="${cl}" data-iid="${it.id}"${tips.filter(Boolean).length ? ` title="${esc(tips.filter(Boolean).join('\n'))}"` : ''}>${esc(markOf(it, v))}</td>`;
@@ -1425,11 +1429,14 @@ function renderFilterUI() {
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
-  $('#moveDone').checked = S.moveDone;
+  $('#moveDone').checked = S.moveDone; $('#across').checked = !!cui()?.across;
 }
 /* ---- move finished students to the bottom ---- */
 let reorderT = null;
-const isDone = (c, sid) => S.moveDone && S.splitIid && getG(c, sid, S.splitIid) !== '';
+/* Columns that take a typed value: not formulas, not read only. */
+const fillable = it => !isCalc(it) && !isLocked(it);
+const rowDone = (c, sid) => S.vis.items.filter(fillable).every(it => getG(c, sid, it.id) !== '');
+const isDone = (c, sid) => S.moveDone && S.splitIid && (S.splitIid === 'row' ? rowDone(c, sid) : getG(c, sid, S.splitIid) !== '');
 /* Reorder 1 second after the selection moves to another student; each move restarts the wait, so a quick run of entries reorders once. */
 function scheduleReorder() { clearTimeout(reorderT); reorderT = setTimeout(doReorder, 1000); }
 function doReorder() {
@@ -1441,13 +1448,13 @@ function doReorder() {
 /* Call after the selection changes: a new column reorders right away; another student starts the wait if something finished. */
 function selMoved(prevSid) {
   if (!S.moveDone) return;
-  if (S.act.iid && S.act.iid !== S.splitIid) { renderGrid(); paintActive(); return; }
+  if (S.splitIid !== 'row' && S.act.iid && S.act.iid !== S.splitIid) { renderGrid(); paintActive(); return; }
   if (S.pendingReorder && S.act.sid !== prevSid) scheduleReorder();
 }
 /* A value changed in the current column: dim or undim the row now; it moves later. */
 function markDone(sid, iid) {
-  const c = cls(); if (!S.moveDone || iid !== S.splitIid) return;
-  const tr = $(`#grid tr[data-sid="${sid}"]`), fin = getG(c, sid, iid) !== '';
+  const c = cls(); if (!S.moveDone || (S.splitIid !== 'row' ? iid !== S.splitIid : !S.vis.items.some(i => i.id === iid))) return;
+  const tr = $(`#grid tr[data-sid="${sid}"]`), fin = isDone(c, sid);
   if (tr) tr.classList.toggle('done', fin);
   if (fin !== S.splitFin.has(sid)) S.pendingReorder = true;
 }
@@ -1458,6 +1465,19 @@ function nextUnfinished() {
   if (!nx) { toast('That was the last student in this list'); paintActive(); return; }
   S.act = {sid: nx.id, iid: S.act.iid}; paintActive(); saveUI(); selMoved(prev);
 }
+/* Entering across: the next cell in reading order (rest of this row, then the next students' rows) that takes a value,
+   skipping other students who are finished when they move to the bottom. Stops at the end. */
+function nextAcross() {
+  const c = cls(), {stu, items} = S.vis, prev = S.act.sid;
+  let r = stu.findIndex(s => s.id === S.act.sid), k = items.findIndex(i => i.id === S.act.iid);
+  for (k++; r < stu.length; r++, k = 0) {
+    if (stu[r].id !== prev && S.moveDone && (S.splitFin.has(stu[r].id) || rowDone(c, stu[r].id))) continue;
+    for (; k < items.length; k++) if (fillable(items[k])) { S.act = {sid: stu[r].id, iid: items[k].id}; paintActive(); saveUI(); selMoved(prev); return; }
+  }
+  toast('That was the last cell to fill in this list'); paintActive();
+}
+/* After entering a value: across or down, as set. */
+function advance() { if (S.across) nextAcross(); else if (S.moveDone && S.act.iid === S.splitIid) nextUnfinished(); else move(1, 0); }
 /* ---- optional columns ---- */
 const W_X = 84;
 /* The optional columns that are on, in Columns-menu order: one per chosen category (same number the course grade uses), then Missing. */
@@ -1561,7 +1581,7 @@ function renderStatus() {
   const act = c.students.filter(s => S.showDropped || !s.dropped).length;
   $('#statusbar').innerHTML = `<button class="btn small" data-sb="undo" title="Undo (${CMD}Z)" ${S.undo.length ? '' : 'disabled'}>↶ Undo</button><button class="btn small" data-sb="redo" title="Redo (${CMD}Y)" ${S.redo.length ? '' : 'disabled'}>↷ Redo</button>
     <button class="btn small" data-sb="note" title="Add or edit a note on the selected cell (N or ${ALT}N)">📝 Note</button><button class="btn small" data-sb="sum" title="Open the selected student's summary (I or ${ALT}I)">Summary</button><button class="btn small" data-sb="hist" title="Every grade and note change, with Revert and Move (H for the selected cell, ${ALT}H for the class)">🕘 History</button>
-    <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items${hiddenIds(c).size ? ` (<a href="#" data-sb="cols" title="Show or hide columns">${hiddenIds(c).size} hidden</a>)` : ''} · ${changed} changed this session</span><span class="grow"></span>
+    <span>${S.vis.stu.length} of ${act} students${S.moveDone && S.splitIid === 'row' ? ` · <b>${S.vis.stu.filter(s => rowDone(c, s.id)).length} finished</b> (every column on screen)` : ''}${S.moveDone && S.splitIid && S.splitIid !== 'row' ? ` · <b>${S.vis.stu.filter(s => getG(c, s.id, S.splitIid) !== '').length} finished</b> in ${esc(itemById(c, S.splitIid)?.name || '')}` : ''} · ${S.vis.items.length} of ${c.items.length} items${hiddenIds(c).size ? ` (<a href="#" data-sb="cols" title="Show or hide columns">${hiddenIds(c).size} hidden</a>)` : ''} · ${changed} changed this session</span><span class="grow"></span>
     <span class="legend" title="Amber background: you changed this cell since opening this class (Undo goes back)"><span class="sw" style="background:var(--chg)"></span>changed</span>
     <span class="legend" title="Blue dot: changed since this item was last exported for Brightspace"><span class="dot"></span>not exported yet</span>
     <span class="legend" title="Amber corner: the cell has a note (hover to read it, N to edit)"><span class="tri"></span>note</span>
@@ -1661,13 +1681,13 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
   S.editing = null;
   if (isPF(it) && getG(c, ed.sid, it.id) === '1' && v !== '1') {   // asks first when Protect credit is on
     refreshCell(ed.sid, ed.iid); creditGuard(c, ed.sid, it, v, () => setGrade(ed.sid, ed.iid, v));
-    if (!fromBlur) { if (isTab) tabMove(dc); else move(dr, dc); focusGrid(); }
+    if (!fromBlur) { if (isTab) tabMove(dc); else if (dr === 1 && !dc) advance(); else move(dr, dc); focusGrid(); }
     return true;
   }
   const changed = setGrade(ed.sid, ed.iid, v);
   if (!changed) refreshCell(ed.sid, ed.iid);
   if (it.type === 'num' && isScore(v) && +v > +it.max) toast(`${v} is above the maximum of ${it.max} for ${it.name}. It's kept (counts as extra credit).`, {warn: true});
-  if (!fromBlur) { if (isTab) tabMove(dc); else if (dr === 1 && !dc && S.moveDone && ed.iid === S.splitIid) nextUnfinished(); else move(dr, dc); focusGrid(); }
+  if (!fromBlur) { if (isTab) tabMove(dc); else if (dr === 1 && !dc) advance(); else move(dr, dc); focusGrid(); }
   return true;
 }
 function pushUndo(entry) { S.undo.push(entry); if (S.undo.length > 500) S.undo.shift(); S.redo = []; }
@@ -1811,6 +1831,7 @@ $('#ltProtect').addEventListener('change', e => setProtect(e.target.checked));
 $('#ltChips').addEventListener('change', e => { if (e.target.id !== 'ltHideFx') return; cui().hideLtFx = e.target.checked; save(); renderGrid(); focusGrid(); });
 $('#protectOn').addEventListener('click', () => setProtect(true));
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
+$('#across').addEventListener('change', e => { cui().across = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
 $('#colsMenu').addEventListener('change', e => {
@@ -1909,13 +1930,20 @@ function gridKey(e) {
   else if (k === 'PageDown') move(10, 0);
   else if (k === 'PageUp') move(-10, 0);
   else if (k === 'Enter' || k === 'F2') startEdit(null);
-  else if (k === 'Delete' || k === 'Backspace') { if (S.act.sid && it) { const sid = S.act.sid; creditGuard(c, sid, it, '', () => setGrade(sid, it.id, '')); } }
+  else if (k === 'Delete' || k === 'Backspace') {
+    // a cell changed since the app was opened goes back to its earlier value first; Delete again clears it
+    if (S.act.sid && it) { const sid = S.act.sid, cur = getG(c, sid, it.id), was = S.orig.get(sid + '|' + it.id), nv = was != null && was !== cur ? was : '';
+      creditGuard(c, sid, it, nv, () => { setGrade(sid, it.id, nv); if (nv !== '') toast(`Back to ${isPF(it) ? markOf(it, nv) : nv}, its value before this session. Delete again to clear it.`); }); }
+  }
   else if (it && k.length === 1 && !ctl && !e.altKey) {
     // credit items: one key marks the cell and moves down, for marking a column quickly
-    const pfk = isPF(it) && !isCalc(it) && S.act.sid ? (/^[1cy✓]$/i.test(k) ? '1' : /^[0x✗]$/i.test(k) ? '0' : k === ' ' ? 'cycle' : /^e$/i.test(k) ? 'EX' : null) : null;
+    const pfk = isPF(it) && !isCalc(it) && S.act.sid ? (/^[1cyz✓]$/i.test(k) ? '1' : /^[0x✗]$/i.test(k) ? '0' : k === ' ' ? 'cycle' : /^e$/i.test(k) ? 'EX' : null) : null;
     if (pfk) {
-      const sid = S.act.sid, cur = getG(c, sid, it.id), nv = pfk === 'cycle' ? (cur === '' ? '1' : cur === '1' ? '0' : '') : pfk;
-      creditGuard(c, sid, it, nv, () => { setGrade(sid, it.id, nv); if (pfk !== 'cycle' && S.act.sid === sid && S.act.iid === it.id) move(1, 0); });
+      // Space: ✓, or take back a ✓ entered since the app was opened (back to the value from before); never makes a ✗
+      const sid = S.act.sid, cur = getG(c, sid, it.id), was = S.orig.get(sid + '|' + it.id);
+      if (pfk === 'cycle' && cur === '1' && (was == null || was === '1')) { toast('Space only takes back a ✓ entered since the app was opened. Use 0 or X for no credit, or Delete to clear.'); return; }
+      const nv = pfk === 'cycle' ? (cur === '1' ? was : '1') : pfk;
+      creditGuard(c, sid, it, nv, () => { setGrade(sid, it.id, nv); if (pfk !== 'cycle' && S.act.sid === sid && S.act.iid === it.id) advance(); });
     } else if (it.type === 'num') {
       if (/[0-9.eE]/.test(k)) startEdit(k);
       else if (k === 'n' || k === 'N') noteDialog(S.act.sid, it.id);
@@ -4473,12 +4501,12 @@ function keysDialog() {
     ${r('<kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> <kbd>Tab</kbd>', 'Move between cells (Ctrl/⌘ + arrow jumps to the edge)')}
     ${r('<kbd>Home</kbd> <kbd>End</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd>', 'First/last item; up/down 10 students')}
     ${r('Type a number', 'Start entering a score. Type <b>EX</b> for excused.')}
-    ${r('<kbd>Enter</kbd>', 'Save the score and move down (<kbd>Shift</kbd>+<kbd>Enter</kbd> moves up). On a cell, starts editing.')}
+    ${r('<kbd>Enter</kbd>', 'Save the score and move down, or across with <b>Enter across</b> (<kbd>Shift</kbd>+<kbd>Enter</kbd> moves up). On a cell, starts editing.')}
     ${r('<kbd>Tab</kbd> while typing', 'Save and move right')}
     ${r('<kbd>Esc</kbd> while typing', 'Cancel the entry')}
-    ${r('<kbd>Delete</kbd> <kbd>Backspace</kbd>', 'Clear the cell')}
-    ${r('<kbd>1</kbd> <kbd>C</kbd> · <kbd>0</kbd> <kbd>X</kbd> · <kbd>E</kbd>', 'On a credit / no credit item: credit · no credit · excused, then move down')}
-    ${r('<kbd>Space</kbd>', 'On a credit / no credit item: cycle blank → ✓ → ✗')}
+    ${r('<kbd>Delete</kbd> <kbd>Backspace</kbd>', 'Put back the value from before this session (if you changed it); again clears the cell')}
+    ${r('<kbd>1</kbd> <kbd>C</kbd> <kbd>Z</kbd> · <kbd>0</kbd> <kbd>X</kbd> · <kbd>E</kbd>', 'On a credit / no credit item: credit · no credit · excused, then move on (down, or across with <b>Enter across</b>)')}
+    ${r('<kbd>Space</kbd>', 'On a credit / no credit item: ✓, or take back a ✓ entered this session. Never gives ✗.')}
     ${r(`<kbd>N</kbd> or <kbd>${ALT}N</kbd>`, 'Note on the selected cell (use Alt/⌥ on comment items, where letters type text)')}
     ${r(`<kbd>I</kbd> or <kbd>${ALT}I</kbd>`, 'The selected student\'s summary')}
     ${r(`<kbd>H</kbd> / <kbd>${ALT}H</kbd>`, 'Change history for the selected cell / the whole class (Revert, Move)')}
@@ -4514,7 +4542,7 @@ function helpDialog() {
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
    <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs.</p>
-   <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd> or <kbd>C</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}.</p>
+   <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd>, <kbd>C</kbd> or <kbd>Z</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down (<kbd>Z</kbd> and <kbd>X</kbd> sit side by side). To enter one exam's targets student by student, pick Exam and the targets, and check <b>Enter across →</b>: each mark moves to the student's next column, then the next student; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}.</p>
    <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
