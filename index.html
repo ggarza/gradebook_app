@@ -139,8 +139,9 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 tr.dragging td{background:var(--panel3)}
 #itemsWrap tbody tr{scroll-margin-top:36px}
 body.dragging-item,body.dragging-item *{cursor:grabbing!important;user-select:none}
-/* Export's Download CSV row stays in view at the bottom of the tab or ⌘B overlay on short screens; the margins cancel the card's / dialog body's padding. */
-.expbar{position:sticky;bottom:0;z-index:2;background:var(--panel);border-top:1px solid var(--line);margin:12px -18px -16px;padding:10px 18px 12px}
+/* Export's Download CSV row stays in view at the bottom of the tab or ⌘B overlay on short screens; the margins cancel the card's / dialog body's padding.
+   bottom:-16px cancels the scrolling area's bottom padding, so the row sits flush on the edge and nothing scrolls through a gap under it. */
+.expbar{position:sticky;bottom:-16px;z-index:2;background:var(--panel);border-top:1px solid var(--line);margin:12px -18px -16px;padding:10px 18px 12px}
 .card .expbar{border-radius:0 0 12px 12px}
 .expdlg .expbar{padding-bottom:4px}
 .expdlg .dlg-f{padding-top:8px}
