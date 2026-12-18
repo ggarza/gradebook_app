@@ -1524,11 +1524,14 @@ function nextAcross() {
 function advance() { if (S.across) nextAcross(); else if (S.moveDone && S.act.iid === S.splitIid) nextUnfinished(); else move(1, 0); }
 /* ---- optional columns ---- */
 const W_X = 84;
+/* Categories that have an average to show: any with a points item, except, in a learning-targets class, ones made only of
+   credit / no credit items (worksheets and exams are marks there, not scores to average). */
+const avgCats = c => c.grading.cats.filter(k => { const its = c.items.filter(it => it.type === 'num' && it.cat === k.name); return its.length && !(c.grading.style === 'targets' && its.every(isPF)); });
 /* The optional columns that are on, in Columns-menu order: one per chosen category (same number the course grade uses), then Missing. */
 function extraCols(c) {
   const u = cui(); if (!u) return [];
   const on = new Set(u.cols.cats);
-  const cols = c.grading.cats.filter(k => on.has(k.id) && c.items.some(it => it.type === 'num' && it.cat === k.name)).map(k => ({key: 'cat:' + k.id, k}));
+  const cols = avgCats(c).filter(k => on.has(k.id)).map(k => ({key: 'cat:' + k.id, k}));
   if (u.cols.missing) cols.push({key: 'missing'});
   return cols;
 }
@@ -1551,7 +1554,7 @@ function setHidden(ids, hide) { const u = cui(), h = new Set(u.hide); for (const
 function unhide(iid) { const u = cui(); if (u && u.hide.includes(iid)) { u.hide = u.hide.filter(x => x !== iid); save(); } }
 function renderColsMenu() {
   const c = cls(), m = $('#colsMenu'); if (!c || !m) return; const u = cui();
-  const cats = c.grading.cats.filter(k => c.items.some(it => it.type === 'num' && it.cat === k.name));
+  const cats = avgCats(c);
   const hid = hiddenIds(c), groups = []; for (const it of c.items) { let g = groups.find(x => x.cat === it.cat); if (!g) groups.push(g = {cat: it.cat, items: []}); g.items.push(it); }
   const q = m.querySelector('#colsQ')?.value || '', box = m.querySelector('.colslist'), top = box ? box.scrollTop : 0;
   m.innerHTML = `<div class="row" style="gap:6px;margin-bottom:6px"><input type="search" id="colsQ" placeholder="Find column" value="${esc(q)}" autocomplete="off" style="flex:1;min-width:0;padding:4px 8px">
@@ -4222,7 +4225,7 @@ function fillWith(str, map, dropIfBlank) {
 }
 /* The Item menu can also pick the Enter grades extra columns: a category average ('cat:<id>', type 'avg') or the Missing count
    ('missing', type 'mcount'). They behave like an item: {item} is their name, Below N% and Missing filter on them. */
-const emCats = c => c.grading.cats.filter(k => c.items.some(it => it.type === 'num' && it.cat === k.name));
+const emCats = avgCats;
 function emItem(c, E) {
   if (E.iid === 'missing') return {id: 'missing', name: 'Missing items', type: 'mcount'};
   if (E.iid === 'rtcore') return emHasCoreExam(c) ? {id: 'rtcore', name: `${ltCoreGroup(c)} exams to retest`, type: 'mcount'} : null;
@@ -4299,6 +4302,7 @@ function emlText(to, bcc, subject, body) {
 }
 function emState(c) {
   const E = cui().em;
+  if (!emItem(c, E) && c.grading.style === 'targets') E.iid = 'missing';   // per-item marks are rarely what a targets class emails about
   if (!emItem(c, E)) { const giv = givenSet(c); const g = c.items.filter(it => it.type === 'num' && giv.has(it.id)); E.iid = (g[g.length - 1] || c.items.find(it => it.type === 'num') || c.items[0] || {}).id || null; }
   if (E.coursePct == null) E.coursePct = passPct(c);
   if (E.iid === 'missing' && E.filter === 'below') E.filter = 'missing';   // a count has no "below N%"
@@ -4483,11 +4487,13 @@ function renderEmRight() {
   };
   const noteFor = s => it && it.type !== 'avg' && it.type !== 'mcount' ? getNote(c, s.id, it.id) : null;
   const missLbl = !it ? 'Missing —' : it.type === 'avg' ? `Missing work in ${it.k.name}` : it.type === 'mcount' ? (it.id === 'missing' ? 'Missing anything' : it.id === 'rtcore' ? `Any ${ltCoreGroup(c)} exam to retest` : `Missing any ${it.id === 'ws' ? '' : ltCoreGroup(c) + ' '}worksheet`) : `Missing ${it.name}`;
+  // a targets class lists its counts and averages first: per-item worksheet and exam marks are the long tail
+  const lt = c.grading.style === 'targets', itemsGrp = `<optgroup label="Grade items">${c.items.map(x => `<option value="${x.id}" ${x.id === E.iid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`;
   const chips = [['all', 'All', G.all.length], ['missing', missLbl, G.missing.length], ...(it && it.type === 'mcount' ? [] : [['below', `Below ${+E.pct}% on ${it ? it.name : '—'}`, G.below.length]]), ['course', `Course grade below ${+E.coursePct}%`, G.course.length], ['risk', 'At risk', G.risk.length], ...(isLT(c) ? [['retest', 'Needs retest', G.retest.length]] : [])];
   let h = `<h2>Recipients</h2>
     <div class="row" style="margin:8px 0">
-      <label class="ctl">Item <select id="emItem"><optgroup label="Grade items">${c.items.map(x => `<option value="${x.id}" ${x.id === E.iid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>
-        <optgroup label="Averages and counts (Enter grades columns)">${emCats(c).map(k => `<option value="cat:${k.id}" ${'cat:' + k.id === E.iid ? 'selected' : ''}>${esc(k.name)} average</option>`).join('')}<option value="missing" ${E.iid === 'missing' ? 'selected' : ''}>Missing count</option>${emHasWs(c) ? `<option value="ws" ${E.iid === 'ws' ? 'selected' : ''}>Missing worksheets</option>` : ''}${emHasWs(c, true) ? `<option value="wscore" ${E.iid === 'wscore' ? 'selected' : ''}>Missing ${esc(ltCoreGroup(c))} worksheets</option>` : ''}${emHasCoreExam(c) ? `<option value="rtcore" ${E.iid === 'rtcore' ? 'selected' : ''}>${esc(ltCoreGroup(c))} exams to retest</option>` : ''}</optgroup></select></label>
+      <label class="ctl">Item <select id="emItem">${lt ? '' : itemsGrp}
+        <optgroup label="${lt ? 'Counts and averages' : 'Averages and counts (Enter grades columns)'}">${emCats(c).map(k => `<option value="cat:${k.id}" ${'cat:' + k.id === E.iid ? 'selected' : ''}>${esc(k.name)} average</option>`).join('')}<option value="missing" ${E.iid === 'missing' ? 'selected' : ''}>Missing count</option>${emHasWs(c) ? `<option value="ws" ${E.iid === 'ws' ? 'selected' : ''}>Missing worksheets</option>` : ''}${emHasWs(c, true) ? `<option value="wscore" ${E.iid === 'wscore' ? 'selected' : ''}>Missing ${esc(ltCoreGroup(c))} worksheets</option>` : ''}${emHasCoreExam(c) ? `<option value="rtcore" ${E.iid === 'rtcore' ? 'selected' : ''}>${esc(ltCoreGroup(c))} exams to retest</option>` : ''}</optgroup>${lt ? itemsGrp : ''}</select></label>
       <label class="ctl">Score below <input type="number" class="sm" id="emPct" min="0" max="200" value="${+E.pct}">%</label>
       <label class="ctl">Course grade below <input type="number" class="sm" id="emCoursePct" min="0" max="200" value="${+E.coursePct}">%</label></div>
     <div class="chips" style="margin-bottom:8px">${chips.map(([k, l, n]) => `<button class="chip ${E.filter === k ? 'on' : ''}" data-emf="${k}" title="${k === 'all' ? 'List every student (your selection is kept)' : 'List and select these students'}">${esc(l)}<b>${n}</b></button>`).join('')}</div>
