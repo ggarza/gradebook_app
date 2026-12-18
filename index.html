@@ -98,6 +98,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .imeta{font-size:11.5px;color:var(--dim);font-weight:400;overflow:hidden;text-overflow:ellipsis}
 .grid td.cell{text-align:right;font-variant-numeric:tabular-nums;cursor:cell;position:relative}
 .grid td.cell.text{text-align:left;color:#cdd3de}
+.grid td.cell.pf{text-align:center;font-weight:700}
 .grid td.cell.ex{color:var(--muted);font-style:italic}
 .grid td.cell.calc{cursor:default;font-style:italic}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
 .grid td.changed{background:var(--chg)}
@@ -327,6 +328,8 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /* Formula columns: compiled formulas and values are cached per class until the data changes (FGEN goes up). */
 let FGEN = 0; const FC = new WeakMap();
 function isCalc(it) { return !!it && typeof it.formula === 'string'; }
+/* Credit / no credit items are points items out of 1 (pf: true): 1 = credit (✓), 0 = attempted, no credit (✗), blank = not attempted. */
+function isPF(it) { return !!it && it.pf === true; }
 const CMD = isMac ? '⌘' : 'Ctrl+';
 const ALT = isMac ? '⌥' : 'Alt+';
 const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
@@ -358,6 +361,17 @@ function normNum(raw) {
   if (!isFinite(n) || n < 0) return null;
   return String(+n.toFixed(4));
 }
+/* A credit / no credit mark: '1', '0', 'EX' or blank. null means not valid. */
+function normPF(raw) {
+  const t = fold(raw).replace(/\s+/g, ' ');
+  if (t === '') return '';
+  if (/^(ex|exc|excused)$/.test(t)) return 'EX';
+  if (/^(1|1\.0+|100|✓|✔|y|yes|c|cr|credit|p|pass|passed|t|true)$/.test(t)) return '1';
+  if (/^(0|0\.0+|✗|✘|x|n|no|nc|no credit|f|fail|failed|false)$/.test(t)) return '0';
+  return null;
+}
+/* How a value is shown: ✓ / ✗ for credit items, the value itself otherwise. */
+const markOf = (it, v) => isPF(it) && (v === '1' || v === '0') ? (v === '1' ? '✓' : '✗') : v;
 const nameTokens = s => fold(s).replace(/[^a-z0-9\s'-]/g, ' ').split(/[\s-]+/).filter(Boolean);
 const nameKey = (first, last) => [...nameTokens(first), ...nameTokens(last)].sort().join(' ');
 function splitName(str) {
@@ -434,6 +448,7 @@ function fixClass(c) {
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
+    if (it.pf) { if (isCalc(it)) delete it.pf; else { it.pf = true; it.type = 'num'; it.max = 1; it.retestOf = null; } }
     if (isCalc(it)) { it.counts = !!it.counts && it.type === 'num'; it.export = !!it.export && it.type === 'num'; it.retestOf = null; continue; }
     it.retestOf ??= null; if (!it.retestOf) continue;
     const o = c.items.find(x => x.id === it.retestOf);
@@ -613,7 +628,7 @@ function unexportedCount(c, it) {
 }
 function exportHeader(it) {
   if (it.bsHeader) return it.bsHeader;
-  return it.type === 'num' ? `${it.name} Points Grade <Numeric MaxPoints:${it.max}>` : `${it.name} Text Grade`;
+  return isPF(it) ? `${it.name} Points Grade <Pass/Fail MaxPoints:1>` : it.type === 'num' ? `${it.name} Points Grade <Numeric MaxPoints:${it.max}>` : `${it.name} Text Grade`;
 }
 function newClass(name) {
   const c = fixClass({id: uid(), name: name.trim(), created: Date.now(), students: [], items: [], g: {}, mod: {}, notes: {}, emails: []});
@@ -1159,8 +1174,8 @@ function arrowFor(key) {
 }
 function thItem(c, it) {
   const st = itemStats(c, it);
-  const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
-  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
+  const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (isPF(it) ? 'credit' : it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
+  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${isPF(it) ? ' (credit / no credit)' : it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat || 'no category')}${noCatWarn(c, it) ? ' (doesn\'t count toward the course grade without a category)' : ''}: ${st.n} of ${st.total} graded${st.mean != null ? (isPF(it) ? ', ' + fmtPct(st.mean) + ' with credit' : ', class average ' + fmtPct(st.mean)) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
@@ -1171,10 +1186,11 @@ function cellHTML(c, s, it) {
   if (v === 'EX') { cl += ' ex'; tips.push('Excused: left out of averages'); }
   // scores are colored like the Course column: by the class's letter cutoffs, passing grade and Watch margin
   if (it.type === 'num' && isScore(v) && +it.max > 0) cl += ' ' + gradeCls(c, +v / +it.max * 100);
-  if (it.type === 'num' && isScore(v) && +v > +it.max) { cl += ' over'; tips.push(`Above the maximum (${it.max})`); }
+  if (it.type === 'num' && isScore(v) && +v > +it.max) { cl += ' over'; tips.push(isPF(it) ? 'Not a credit mark: type 1 (credit) or 0 (no credit)' : `Above the maximum (${it.max})`); }
+  if (isPF(it)) { cl += ' pf'; tips.push(v === '1' ? 'Credit' : v === '0' ? 'Attempted, no credit' : v === '' ? 'Not attempted. 1 or C: credit · 0 or X: no credit · Space: cycle' : ''); }
   if (it.type === 'text' && v) tips.push(v);
   if (note) { cl += ' hasnote'; tips.push('Note: ' + note.text); }
-  return `<td class="${cl}" data-iid="${it.id}"${tips.length ? ` title="${esc(tips.join('\n'))}"` : ''}>${esc(v)}</td>`;
+  return `<td class="${cl}" data-iid="${it.id}"${tips.filter(Boolean).length ? ` title="${esc(tips.filter(Boolean).join('\n'))}"` : ''}>${esc(markOf(it, v))}</td>`;
 }
 /* Color class for a percentage, from the class's letter cutoffs, passing grade and Watch margin. */
 function gradeCls(c, pct) {
@@ -1426,7 +1442,15 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
   const td = $(`#grid tr[data-sid="${ed.sid}"] td[data-iid="${ed.iid}"]`); const inp = td && td.querySelector('input');
   if (!inp || !it) { S.editing = null; return true; }
   let v = inp.value;
-  if (it.type === 'num') {
+  if (isPF(it)) {
+    const n = normPF(v);
+    if (n === null) {
+      toast(`“${v.trim()}” isn't a credit mark. Type 1 (credit), 0 (no credit), EX for excused, or leave it blank.`, {warn: true});
+      if (fromBlur) { S.editing = null; refreshCell(ed.sid, ed.iid); return false; }
+      inp.select(); return false;
+    }
+    v = n;
+  } else if (it.type === 'num') {
     const n = normNum(v);
     if (n === null) {
       toast(`“${v.trim()}” isn't a score. Type a number of 0 or more (out of ${it.max}), EX for excused, or leave it blank.`, {warn: true});
@@ -1654,7 +1678,13 @@ function gridKey(e) {
   else if (k === 'Enter' || k === 'F2') startEdit(null);
   else if (k === 'Delete' || k === 'Backspace') { if (S.act.sid && it) setGrade(S.act.sid, it.id, ''); }
   else if (it && k.length === 1 && !ctl && !e.altKey) {
-    if (it.type === 'num') {
+    // credit items: one key marks the cell and moves down, for marking a column quickly
+    const pfk = isPF(it) && !isCalc(it) && S.act.sid ? (/^[1cy✓]$/i.test(k) ? '1' : /^[0x✗]$/i.test(k) ? '0' : k === ' ' ? 'cycle' : /^e$/i.test(k) ? 'EX' : null) : null;
+    if (pfk) {
+      const cur = getG(c, S.act.sid, it.id);
+      setGrade(S.act.sid, it.id, pfk === 'cycle' ? (cur === '' ? '1' : cur === '1' ? '0' : '') : pfk);
+      if (pfk !== 'cycle') move(1, 0);
+    } else if (it.type === 'num') {
       if (/[0-9.eE]/.test(k)) startEdit(k);
       else if (k === 'n' || k === 'N') noteDialog(S.act.sid, it.id);
       else if (k === 'i' || k === 'I') openSummary(S.act.sid);
@@ -2155,7 +2185,8 @@ function summaryInner(c, s, CG) {
     }
     else if (v === 'EX') score = '<i>EX (excused)</i>';
     else if (v === '' && dropped) score = '<span class="dim">blank (dropped)</span>';
-    else if (v === '') score = giv.has(it.id) ? '<span class="miss">missing (0)</span>' : '<span class="dim">not graded yet</span>';
+    else if (v === '') score = giv.has(it.id) ? `<span class="miss">${isPF(it) ? 'not attempted' : 'missing (0)'}</span>` : '<span class="dim">not graded yet</span>';
+    else if (isPF(it)) score = v === '1' ? '<span class="ok">✓ credit</span>' : v === '0' ? '<span class="bad">✗ no credit</span>' : esc(v);
     else { score = `${esc(v)} / ${esc(it.max)}`; pct = fmtPct(+v / +it.max * 100); }
     return `<tr><td class="${dropped ? 'dropd' : ''}">${esc(it.name)}${dropped ? ' <span class="dim">(dropped)</span>' : ''}${orig ? ` <span class="dim">(retest of ${esc(orig.name)}; the better score counts)</span>` : ''}</td><td class="r ${dropped ? 'dropd' : ''}">${score}</td><td class="r">${pct}</td><td class="r">${st.mean != null ? fmtPct(st.mean) : ''}</td><td>${note ? esc(note.text) : ''}</td></tr>`;
   };
@@ -2487,7 +2518,7 @@ function itemDialog(id) {
     <div class="field"><span style="display:flex;justify-content:space-between;align-items:center">Category <label class="dim" style="font-size:12px;display:flex;gap:4px;align-items:center" title="Comments don't need one. A points item without a category doesn't count toward the course grade once weights are set."><input type="checkbox" id="f-nocat" ${it && !it.cat ? 'checked' : ''}> No category</label></span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic from the name"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></div>
     <label class="field" id="f-maxw"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.max ?? 100) : 100)}"></label>
    </div>
-   <div class="field"><span>Type</span><div class="seg"><label><input type="radio" name="f-type" value="num" ${!it || it.type === 'num' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Points</label><label><input type="radio" name="f-type" value="text" ${it && it.type === 'text' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Comment (text)</label></div>${hasGrades ? '<div class="dim" style="font-size:12px">The type can\'t change once the item has grades.</div>' : ''}</div>
+   <div class="field"><span>Type</span><div class="seg"><label><input type="radio" name="f-type" value="num" ${!it || (it.type === 'num' && !isPF(it)) ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Points</label><label title="✓ credit (1) or ✗ attempted, no credit (0); blank is not attempted. Counts as 1 point."><input type="radio" name="f-type" value="pf" ${isPF(it) ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Credit / no credit</label><label><input type="radio" name="f-type" value="text" ${it && it.type === 'text' ? 'checked' : ''} ${hasGrades ? 'disabled' : ''}>Comment (text)</label></div>${hasGrades ? '<div class="dim" style="font-size:12px">The type can\'t change once the item has grades.</div>' : ''}</div>
    <label class="field" id="f-rtw"><span>Retest of</span><select id="f-rt" ${hasRetests ? 'disabled' : ''}><option value="">None (counts on its own)</option>${origs.map(x => `<option value="${x.id}" ${it && it.retestOf === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
      <div class="dim" style="font-size:12px">${hasRetests ? `${esc(c.items.filter(x => x.retestOf === it.id).map(x => x.name).join(', '))} ${c.items.filter(x => x.retestOf === it.id).length === 1 ? 'is a retest' : 'are retests'} of this item, so it can't be a retest itself.` : 'Both scores are kept; the course grade uses the better one (as a percentage). A blank retest is never missing. The retest takes the original\'s category.'}</div></label>
    ${it ? '' : `<label class="row" style="margin:4px 0 6px"><input type="checkbox" id="f-series"> Add a numbered series: <span class="muted">Name 1 … Name</span><input type="number" id="f-to" min="2" max="60" value="10" style="width:70px"></label>`}
@@ -2498,25 +2529,25 @@ function itemDialog(id) {
       {label: 'Cancel'},
       {label: it ? 'Save' : 'Add', primary: true, onClick: d => {
         const name = $('#f-name', d).value.trim(); if (!name) { toast('Give the item a name', {warn: true}); return false; }
-        const type = $('input[name=f-type]:checked', d).value;
-        const max = +$('#f-max', d).value;
+        const ftype = $('input[name=f-type]:checked', d).value, pf = ftype === 'pf', type = pf ? 'num' : ftype;
+        const max = pf ? 1 : +$('#f-max', d).value;
         if (type === 'num' && !(max > 0)) { toast('“Out of” must be more than 0', {warn: true}); return false; }
         let catIn = $('#f-cat', d).value.trim(); const noCat = $('#f-nocat', d).checked;
-        const rt = type === 'num' && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
+        const rt = type === 'num' && !pf && $('#f-rt', d).value || null, rtOrig = rt && itemById(c, rt);
         if (rtOrig) catIn = rtOrig.cat;
         const catOf = n => rtOrig ? rtOrig.cat : noCat ? '' : catIn || autoCat(n);
         if (rt && !it && $('#f-series', d)?.checked) { toast('A numbered series can\'t be a retest. Add the retest on its own.', {warn: true}); return false; }
         if (it) {
           if (c.items.some(x => x !== it && normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
           if (it.name !== name) renameRefs(c, it.name, name);
-          it.name = name; it.cat = catOf(name); if (!hasGrades) it.type = type; if (it.type === 'num') it.max = max;
+          it.name = name; it.cat = catOf(name); if (!hasGrades) { it.type = type; if (pf) it.pf = true; else delete it.pf; } if (isPF(it)) it.max = 1; else if (it.type === 'num') it.max = max;
           if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
         } else {
           const series = $('#f-series', d)?.checked; const to = Math.min(60, Math.max(2, +$('#f-to', d).value || 2));
           const names = series ? Array.from({length: to}, (_, i) => `${name} ${i + 1}`) : [name];
           const dup = names.find(n => c.items.some(x => normN(x.name) === normN(n)));
           if (dup) { toast(`There's already an item named “${dup}”`, {warn: true}); return false; }
-          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
+          for (const n of names) c.items.push({id: uid(), name: n, cat: catOf(n), type, ...(pf ? {pf: true} : {}), max: type === 'num' ? max : null, retestOf: rt, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()});
           toast(names.length > 1 ? `Added ${names.length} items: ${names[0]} … ${names[names.length - 1]}` : `Added ${name}`);
         }
         if (!rtOrig && noCat && type === 'num' && weighted(c).length) toast(`${name} has no category, so it won't count toward the course grade. Choose a category to count it.`, {warn: true});
@@ -2526,8 +2557,8 @@ function itemDialog(id) {
       // a new comment item starts with no category (until the box is changed by hand)
       const nc = $('#f-nocat', d), fc = $('#f-cat', d); let ncTouched = !!it;
       nc.addEventListener('change', () => { ncTouched = true; fc.disabled = nc.checked; });
-      const sync = () => { const num = $('input[name=f-type]:checked', d).value === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none';
-        if (!ncTouched) nc.checked = !num; fc.disabled = nc.checked; };
+      const sync = () => { const t = $('input[name=f-type]:checked', d).value, num = t === 'num'; $('#f-maxw', d).style.visibility = num ? 'visible' : 'hidden'; $('#f-rtw', d).style.display = num ? '' : 'none';
+        if (!ncTouched) nc.checked = t === 'text'; fc.disabled = nc.checked; };
       $$('input[name=f-type]', d).forEach(r => r.addEventListener('change', sync)); sync();
       // "Exam 1 Retest", "Exam 1 retake", "Exam 1 (make-up)" → suggest Exam 1 until a choice is made by hand
       const rtSel = $('#f-rt', d); let rtTouched = !!(it && it.retestOf);
@@ -3227,16 +3258,17 @@ const ID_OF = new Map(Object.entries(ID_ALIASES).flatMap(([k, v]) => v.map(a => 
 const CALC_COL = /^(section|status|role|role name|course ?%?|letter|letter grade|standing|missing|average ?%?|avg ?%?|(calculated|adjusted) final grade.*|final grade.*)$/;
 const hnorm = h => fold(h).replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 function classifyHeader(h) {
-  const m = h.match(/^(.*?)\s+(Points Grade|Text Grade|Grade Symbol|Scheme Symbol)\s*(?:<([^>]*)>)?\s*$/i);
+  const m = h.match(/^(.*?)\s+(Points Grade|Text Grade|Formula Grade|Grade Symbol|Scheme Symbol)\s*(?:<([^>]*)>)?\s*$/i);
   if (!m) return null;
   const base = m[1].trim(), kind = m[2].toLowerCase(), tag = (m[3] || '').trim();
   if (kind === 'points grade') {
-    if (/pass\s*\/\s*fail/i.test(tag)) return {skip: 'Pass/Fail item'};
+    if (/pass\s*\/\s*fail/i.test(tag)) return {base, type: 'num', pf: true, max: 1, bs: true};
     if (tag && !/^numeric/i.test(tag)) return {skip: tag.split(/\s/)[0] + ' item'};
     const mp = tag.match(/MaxPoints:\s*([\d.]+)/i);
     return {base, type: 'num', max: mp ? +mp[1] : null, bs: true};
   }
   if (kind === 'text grade') return {base, type: 'text', bs: true};
+  if (kind === 'formula grade') return {skip: 'Brightspace formula column'};
   return {skip: 'letter grade / scheme symbol'};
 }
 /* "Quiz 4 (/10)", "Quiz 4 (out of 10)", "Quiz 4 /10", "Quiz 4 (10 pts)" → name and maximum. */
@@ -3265,7 +3297,9 @@ function analyzeCSV(text, fname) {
     else {
       const ph = plainHeader(h);
       const numeric = vals.every(v => normNum(v) !== null);
-      col = {i, header: h, base: ph.base, type: numeric ? 'num' : 'text', max: numeric ? ph.max : null, bs: false};
+      // ✓ / ✗, credit / no credit, pass / fail (not plain 0s and 1s, which may be points)
+      const pf = !numeric && vals.length && vals.every(v => normPF(v) !== null);
+      col = pf ? {i, header: h, base: ph.base, type: 'num', pf: true, max: 1, bs: false} : {i, header: h, base: ph.base, type: numeric ? 'num' : 'text', max: numeric ? ph.max : null, bs: false};
     }
     col.n = vals.length;
     cols.push(col);
@@ -3327,7 +3361,7 @@ function planImport() {
   I.missing = c ? c.students.filter(s => !s.dropped && !used.has(s.id)) : [];
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
-    if (c) it = c.items.find(x => !isCalc(x) && x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => !isCalc(x) && normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
+    if (c) it = c.items.find(x => !isCalc(x) && x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base) && isPF(x) === !!col.pf) || c.items.find(x => !isCalc(x) && normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
     return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null), newName: null, newCat: null};
   });
   I.dupCols = an.cols.filter(col => col.dup);
@@ -3373,11 +3407,12 @@ function computeImportCells() {
   for (const p of I.items) {
     if (!p.include) continue;
     const it = c && p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    const asNum = it ? it.type === 'num' : p.col.type === 'num';
+    const asNum = it ? it.type === 'num' : p.col.type === 'num', asPF = it ? isPF(it) : !!p.col.pf;
     an.rows.forEach((r, ri) => {
       const sid = sidOf(I, ri); if (!sid && !rowAdd(I, ri)) return;
       const raw = String(r[p.col.i] ?? '').trim(); if (raw === '') return;
-      let v = raw; if (asNum) { v = normNum(raw); if (v === null || (v === 'EX' && p.col.bs)) { bad++; return; } }
+      let v = raw; if (asPF) { v = normPF(raw); if (v === null || (v === 'EX' && p.col.bs)) { bad++; return; } }
+      else if (asNum) { v = normNum(raw); if (v === null || (v === 'EX' && p.col.bs)) { bad++; return; } }
       const appV = sid && it ? getG(c, sid, it.id) : '';
       if (appV === '') fills.push({ri, p, v});
       else if (asNum && isScore(appV) && isScore(v) ? +appV === +v : appV === v) same++;
@@ -3414,11 +3449,11 @@ function renderImportCard() {
   const itemRows = I.items.map((p, k) => {
     const it = c && p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
     const opts = c ? c.items.filter(x => !isCalc(x) && (x.type === p.col.type || p.col.type === 'num')) : [];
-    const maxCell = p.mapTo === 'new' && p.col.type === 'num'
+    const maxCell = p.mapTo === 'new' && p.col.pf ? '<span class="muted">1</span>' : p.mapTo === 'new' && p.col.type === 'num'
       ? `<input type="number" class="sm" data-max="${k}" min="0.01" step="any" value="${esc(p.max ?? 100)}" ${p.include ? '' : 'disabled'}>${p.col.max ? '' : ' <span class="warn" style="font-size:12px" title="The header doesn\'t say; check it">check</span>'}`
       : it && it.type === 'num' ? `<span class="muted">${esc(it.max)}</span>` : '<span class="dim">—</span>';
     return `<tr><td style="white-space:nowrap"><input type="checkbox" data-inc="${k}" ${p.include ? 'checked' : ''} aria-label="Import this column"> <button class="btn small ghost" data-imp="only" data-k="${k}" title="Import only this column (unchecks the others)">Only</button></td><td>${esc(p.col.base)}${p.col.header !== p.col.base ? `<div class="dim" style="font-size:11.5px">${esc(p.col.header)}</div>` : ''}${p.col.n ? '' : '<div class="dim" style="font-size:11.5px">empty column</div>'}</td>
-      <td>${p.col.type === 'num' ? 'Points' : 'Comment'}</td>
+      <td>${p.col.pf ? 'Credit' : p.col.type === 'num' ? 'Points' : 'Comment'}</td>
       <td><select data-map="${k}" ${p.include ? '' : 'disabled'}><option value="new" ${p.mapTo === 'new' ? 'selected' : ''}>＋ New item</option>${opts.length ? `<optgroup label="Existing items">${opts.map(x => `<option value="${x.id}" ${p.mapTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}</select>
         ${p.mapTo === 'new' && p.include ? `<div class="row" style="margin-top:5px;gap:6px;flex-wrap:nowrap"><input type="text" data-nname="${k}" value="${esc(p.newName ?? p.col.base)}" placeholder="Item name" aria-label="New item name" style="width:170px">${p.col.type === 'num' ? `<input type="text" data-ncat="${k}" list="impCatList" value="${esc(p.newCat ?? '')}" placeholder="${esc(autoCat(impNewName(p)) || 'Category')}" aria-label="Category" title="Category (blank = automatic from the name)" style="width:130px">` : ''}</div>${c && impNewName(p) && c.items.some(x => normN(x.name) === normN(impNewName(p))) ? `<div class="warn" style="font-size:12px;margin-top:3px">There's already an item with this name: rename it, or pick it above.</div>` : ''}` : ''}</td><td class="r">${maxCell}</td></tr>`;
   }).join('');
@@ -3477,7 +3512,7 @@ function applyImport(quick = false) {
   for (const p of I.items) {
     if (!p.include) continue;
     let it = p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    if (!it) { it = {id: uid(), name: impNewName(p), cat: p.col.type === 'num' ? impNewCat(p) : '', type: p.col.type, max: p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
+    if (!it) { it = {id: uid(), name: impNewName(p), cat: p.col.type === 'num' ? impNewCat(p) : '', type: p.col.type, ...(p.col.pf ? {pf: true} : {}), max: p.col.pf ? 1 : p.col.type === 'num' ? (+p.max || p.col.max || 100) : null, created: now, exportedAt: p.col.bs ? now : null}; c.items.push(it); nItems++; }
     if (p.col.bs) { it.bsHeader = p.col.header; it.bsName = p.col.base; }
     iidFor.set(p.col.i, it.id);
   }
@@ -3554,7 +3589,7 @@ function importDialog() {
 function importOptsHTML() {
   return `<label class="row" style="margin-top:8px;font-size:13px"><input type="checkbox" class="quickImp" ${DB.ui.quickImport !== false ? 'checked' : ''}> Import right away when nothing needs a decision (every row matches a student, no grade would be overwritten); otherwise show a preview. Undo is always offered.</label>
      <details style="margin-top:8px"><summary class="muted" style="font-size:12.5px">File format</summary><div class="dim" style="font-size:12.5px;margin:6px 0 0">
-       <p style="margin:0 0 6px"><b>Brightspace:</b> Grades → Export. Choose Username (and Org Defined ID if you use it), Last Name, First Name and Email, select the grade items, then Export to CSV. Points and Text items are imported; Pass/Fail, formula and final-grade columns are skipped.</p>
+       <p style="margin:0 0 6px"><b>Brightspace:</b> Grades → Export. Choose Username (and Org Defined ID if you use it), Last Name, First Name and Email, select the grade items, then Export to CSV. Points, Pass/Fail (as credit / no credit) and Text items are imported; formula and final-grade columns are skipped.</p>
        <p style="margin:0 0 6px"><b>Your own file</b> (Excel “Save as CSV” works): one row per student, in any order. Students are recognized by a column named Username, Email, ID (or Student ID / OrgDefinedId), Name (“Last, First” or “First Last”), or Last Name + First Name. Every other column is a grade item; a column whose name matches an item fills that item, otherwise a new item is created. Put the maximum in the header to set it: <code>Quiz 4 (/10)</code>, <code>Quiz 4 (out of 10)</code> or <code>Quiz 4 /10</code>. Numbers become points, EX means excused, and text becomes a comment item. Blank cells are ignored.</p>
        <p style="margin:0">Example: <code>Last Name,First Name,Quiz 4 (/10)</code> then <code>Galletón,Tomás,9</code></p></div></details>`;
 }
@@ -4054,6 +4089,8 @@ function keysDialog() {
     ${r('<kbd>Tab</kbd> while typing', 'Save and move right')}
     ${r('<kbd>Esc</kbd> while typing', 'Cancel the entry')}
     ${r('<kbd>Delete</kbd> <kbd>Backspace</kbd>', 'Clear the cell')}
+    ${r('<kbd>1</kbd> <kbd>C</kbd> · <kbd>0</kbd> <kbd>X</kbd> · <kbd>E</kbd>', 'On a credit / no credit item: credit · no credit · excused, then move down')}
+    ${r('<kbd>Space</kbd>', 'On a credit / no credit item: cycle blank → ✓ → ✗')}
     ${r(`<kbd>N</kbd> or <kbd>${ALT}N</kbd>`, 'Note on the selected cell (use Alt/⌥ on comment items, where letters type text)')}
     ${r(`<kbd>I</kbd> or <kbd>${ALT}I</kbd>`, 'The selected student\'s summary')}
     ${r(`<kbd>H</kbd> / <kbd>${ALT}H</kbd>`, 'Change history for the selected cell / the whole class (Revert, Move)')}
