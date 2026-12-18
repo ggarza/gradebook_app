@@ -226,6 +226,10 @@ textarea{width:100%;min-height:230px;resize:vertical;line-height:1.45}
 .phs{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 10px}
 .phs button{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel2);border:1px solid var(--line2);border-radius:6px;padding:2px 6px;color:var(--muted);cursor:pointer}
 .phs button:hover{color:var(--text)}
+.fxac{position:absolute;z-index:30;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px;width:360px;max-width:calc(100% - 4px);font-size:13px}
+.fxac .fxl{max-height:216px;overflow:auto}.fxac .fxo{display:flex;gap:10px;align-items:baseline;padding:4px 8px;border-radius:6px;cursor:pointer}
+.fxac .fxo.on{background:var(--panel3)}.fxac .fxo b{font:500 13px ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}.fxac .fxo i{font-style:normal;color:var(--accent)}
+.fxac .fxo span{color:var(--dim);font-size:12px;margin-left:auto;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.fxac .fxk{color:var(--dim);font-size:11.5px;padding:4px 8px 2px;border-top:1px solid var(--line);margin-top:2px}
 .rlist{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:8px}
 .rrow{display:flex;gap:9px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .rrow:last-child{border-bottom:0}
@@ -2539,7 +2543,7 @@ function formulaDialog(id) {
    <div id="f-uses" class="dim" style="font-size:12px;margin:0 0 6px 24px"></div>
    <label class="row" style="margin:4px 0"><input type="checkbox" id="f-exp" ${it?.export ? 'checked' : ''}> Include in the Brightspace export</label>
    <details style="margin-top:8px"><summary class="muted">How formulas work</summary><div class="help" style="font-size:13px">
-     <p>Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
+     <p>Start typing a name or a function, or type <code>[</code>, and pick from the suggestions (<kbd>↑</kbd><kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd>). Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
      <table class="keys">${FX_HELP.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
      <p>Scores are in points. Blank and EX are skipped by sum, avg, min, max and count; any other math with a blank gives a blank, so use <code>ifblank([Exam 1], 0)</code> to treat a blank as 0. Retests aren't applied automatically: <code>max([Exam 1], [Exam 1 Retest])</code>.</p>
      <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> (leave Out of blank for text).</p></div></details>`;
@@ -2587,6 +2591,7 @@ function formulaDialog(id) {
       const fx = $('#f-fx', d), run = () => check(d);
       const ins = t => { const a = fx.selectionStart ?? fx.value.length, b = fx.selectionEnd ?? a; fx.value = fx.value.slice(0, a) + t + fx.value.slice(b); const p = a + t.length - (t.endsWith('()') ? 1 : 0); fx.focus(); fx.setSelectionRange(p, p); run(); };
       $('#f-ins', d).addEventListener('change', e => { if (e.target.value) ins(e.target.value); e.target.value = ''; });
+      fxAutocomplete(fx, others, catsUsed.filter(Boolean), run);
       d.addEventListener('click', e => { const b = e.target.closest('[data-fxi]'); if (b) ins(b.dataset.fxi + ')'); });
       for (const s of ['#f-fx', '#f-max', '#f-name']) $(s, d).addEventListener('input', run);
       // counting needs a category; showing doesn't
@@ -2594,6 +2599,73 @@ function formulaDialog(id) {
       nc.addEventListener('change', syncCat); $('#f-counts', d).addEventListener('change', () => { syncCat(); run(); }); syncCat();
       run(); (it ? fx : $('#f-name', d)).focus();
     }});
+}
+
+/* Suggestions while typing a formula: after “[” the item and category names, after a word the functions too.
+   Up/Down choose, Enter or Tab inserts, Esc closes the list (not the dialog). Nothing shows inside "text". */
+function fxAutocomplete(fx, items, cats, onPick) {
+  const box = document.createElement('div'); box.className = 'fxac'; box.hidden = true;
+  fx.parentNode.style.position = 'relative'; fx.after(box);
+  const all = [
+    ...FX_HELP.map(([sig, d]) => ({fn: true, name: sig.slice(0, sig.indexOf('(')), sig, d})),
+    ...items.map(it => ({name: it.name, d: [isCalc(it) ? 'ƒ formula' : it.type === 'num' ? 'out of ' + it.max : 'comment', it.cat || 'no category'].join(' · ')})),
+    ...cats.map(k => { const n = items.filter(x => x.type === 'num' && !isCalc(x) && x.cat === k).length; return {name: k, d: `category · ${plural(n, 'item')}`}; }),
+  ];
+  let list = [], sel = 0, ctx = null;
+  // what's being typed at the caret: a name after an open “[”, or a bare word
+  const where = () => {
+    const a = fx.selectionStart, s = fx.value; if (a !== fx.selectionEnd) return null;
+    const before = s.slice(0, a);
+    if ((before.match(/["“”]/g) || []).length % 2) return null;
+    const ob = before.lastIndexOf('[');
+    if (ob > before.lastIndexOf(']')) { const q = before.slice(ob + 1); return /\n/.test(q) ? null : {from: ob, q, br: true}; }
+    const m = /[\p{L}_][\p{L}\p{N}_]*$/u.exec(before);
+    return m && !/[\d.]$/.test(before.slice(0, m.index)) ? {from: m.index, q: m[0], br: false} : null;
+  };
+  // best first: starts with what's typed, then a word starting with it, then containing it
+  const rank = (o, q) => { const n = fold(o.name); return !q ? 0 : n.startsWith(q) ? 0 : n.split(/[^\p{L}\p{N}]+/u).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : -1; };
+  const caret = () => {
+    const m = document.createElement('div'), cs = getComputedStyle(fx);
+    for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing', 'width']) m.style[p] = cs[p];
+    Object.assign(m.style, {position: 'absolute', visibility: 'hidden', top: '0', left: '0', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', borderStyle: 'solid'});
+    m.textContent = fx.value.slice(0, ctx.from); const sp = document.createElement('span'); sp.textContent = '\u200b'; m.appendChild(sp);
+    document.body.appendChild(m); const r = {x: sp.offsetLeft - fx.scrollLeft, y: sp.offsetTop + sp.offsetHeight - fx.scrollTop}; m.remove(); return r;
+  };
+  const hide = () => { box.hidden = true; list = []; };
+  const paint = () => {
+    box.innerHTML = `<div class="fxl">${list.map((o, i) => `<div class="fxo${i === sel ? ' on' : ''}" data-i="${i}">${o.fn ? `<b><i>ƒ</i> ${esc(o.sig)}</b>` : `<b>[${esc(o.name)}]</b>`}<span title="${esc(o.d)}">${esc(o.d)}</span></div>`).join('')}</div><div class="fxk">↑↓ choose · Enter or Tab insert · Esc close</div>`;
+    box.querySelector('.fxo.on')?.scrollIntoView({block: 'nearest'});
+  };
+  const update = () => {
+    ctx = where(); if (!ctx) return hide();
+    const q = fold(ctx.q);
+    list = all.filter(o => !(ctx.br && o.fn)).map(o => [o, rank(o, q)]).filter(([, r]) => r >= 0)
+      .sort((x, y) => x[1] - y[1] || (!!y[0].fn - !!x[0].fn) || natCmp(x[0].name, y[0].name)).map(([o]) => o).slice(0, 60);
+    // nothing to suggest, or the word is already exactly the only choice
+    if (!list.length || (list.length === 1 && !ctx.br && fold(list[0].name) === q && !list[0].fn)) return hide();
+    sel = 0; box.hidden = false; paint();
+    const p = caret(); box.style.top = (fx.offsetTop + Math.min(Math.max(p.y, 0), fx.clientHeight) + 4) + 'px';
+    box.style.left = Math.max(0, Math.min(fx.offsetLeft + p.x, fx.parentNode.clientWidth - box.offsetWidth)) + 'px';
+  };
+  const pick = o => {
+    const s = fx.value, a = fx.selectionStart; let b = a, t, back = 0;
+    if (o.fn) { b += /^[\p{L}\p{N}_]*/u.exec(s.slice(a))[0].length; t = s[b] === '(' ? o.name : o.name + '()'; back = s[b] === '(' ? -1 : 1; }
+    else { const rest = ctx.br ? /^[^\[\]\n]*\]/.exec(s.slice(a)) : /^[\p{L}\p{N}_]*/u.exec(s.slice(a)); if (rest) b += rest[0].length; t = '[' + o.name + ']'; }
+    fx.value = s.slice(0, ctx.from) + t + s.slice(b);
+    const p = ctx.from + t.length - back; fx.focus(); fx.setSelectionRange(p, p); hide(); onPick();
+  };
+  fx.addEventListener('input', update);
+  fx.addEventListener('keydown', e => {
+    if (box.hidden || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length; paint(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); pick(list[sel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide(); }
+    else if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) hide();
+  });
+  fx.addEventListener('blur', hide); fx.addEventListener('mousedown', hide);
+  // keep the focus in the formula while clicking a suggestion
+  box.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const r = e.target.closest('.fxo'); if (r) pick(list[+r.dataset.i]); });
+  box.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
 }
 
 /* ---- Recently deleted (30 days) ---- */
@@ -3972,6 +4044,7 @@ function keysDialog() {
     ${r(`<kbd>${ALT}1</kbd>–<kbd>7</kbd>`, 'Switch tabs')}
     ${r(`<kbd>${ALT}C</kbd>`, 'Jump to the Class menu')}
     ${r('<kbd>←</kbd> <kbd>→</kbd> in Statistics', 'Previous / next item')}
+    ${r('Typing a formula', 'Suggests items, categories and functions: <kbd>↑</kbd><kbd>↓</kbd> choose, <kbd>Enter</kbd> or <kbd>Tab</kbd> insert, <kbd>Esc</kbd> closes the list')}
     ${r('Click a column header', 'Sort; click again to reverse, a third time to clear. <kbd>Shift</kbd>+click adds a second sort.')}
     ${r('Click the Student header', 'Last name A–Z, Z–A, then first name A–Z, Z–A, then clear')}
     ${r('Click a student\'s name', 'Their summary')}
