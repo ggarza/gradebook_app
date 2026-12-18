@@ -2305,10 +2305,10 @@ function ltProgressHTML(c, act, CG) {
   const nearH = nearRows ? `<h3>One step from the next letter</h3><div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Next letter</th><th>One more target</th>${L.ww ? `<th>Only ${esc(wwName(c))} short</th>` : ''}</tr></thead><tbody>${nearRows}</tbody></table></div>` : '';
   // targets met in each group, with each letter's minimum under its bar
   const blocks = L.groups.filter(g => T.some(t => t.group === g)).map(g => {
-    const total = T.filter(t => t.group === g).length, cnt = Array.from({length: total + 1}, () => []);
+    const total = T.filter(t => t.group === g).length, given = T.filter(t => t.group === g && t.items.some(it => CG.giv.has(it.id))).length, cnt = Array.from({length: total + 1}, () => []);
     for (const x of rs) cnt[Math.min(total, x.r.lt.cnt[g]?.met || 0)].push(x);
     const mx = Math.max(1, ...cnt.map(a => a.length)), marks = k => rules.filter(l => +L.rules[l].min[g] === k).join(' ');
-    return `<div><h3 style="margin-top:4px">${esc(g)} <span class="muted" style="font-weight:400">· targets met (of ${total})</span></h3><div class="dist">${cnt.map((a, k) => `<div${namesTip(a, `${k} met`)}><span>${a.length || ''}</span><i style="height:${Math.round(a.length / mx * 40)}px"></i><span>${k}</span></div>`).join('')}</div>
+    return `<div><h3 style="margin-top:4px">${esc(g)} <span class="muted" style="font-weight:400">· targets met (of ${total}; ${given} given so far)</span></h3><div class="dist">${cnt.map((a, k) => `<div${namesTip(a, `${k} met`)}><span>${a.length || ''}</span><i style="height:${Math.round(a.length / mx * 40)}px"></i><span>${k}</span></div>`).join('')}</div>
       <div class="dist-m" title="The minimum each letter needs">${cnt.map((_, k) => `<span>${marks(k)}</span>`).join('')}</div></div>`;
   });
   // WeBWorK in the rules' bands
