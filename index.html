@@ -630,7 +630,7 @@ const FX_HELP = [
   ['sum(…)', 'Total of the scores (blanks and EX skipped)'], ['avg(…)', 'Average of the scores'], ['min(…)', 'Lowest score'], ['max(…)', 'Highest score'],
   ['count(…)', 'How many scores there are'], ['droplowest(n, …)', 'The scores without the n lowest, e.g. avg(droplowest(2, Quiz))'],
   ['pct(x)', 'A score as a percentage of its item\'s “Out of”'], ['round(x, n)', 'Round to n decimals (0 if left out)'], ['abs(x)', 'Absolute value'],
-  ['ifblank(x, y)', 'x, or y when x is blank'], ['if(test, a, b)', 'a when the test is true, else b'],
+  ['ifblank(x, y)', 'x, or y when x is blank'], ['ifnot(x, y)', 'x, or y where x is EX (excused): an item or category, e.g. avg(ifnot([Quiz], 0))'], ['if(test, a, b)', 'a when the test is true, else b'],
   ['letter(x)', 'The letter for a percentage by this class\'s cutoffs, e.g. letter([Course grade]) or letter(pct([Exam 1])) (leave Out of blank)'],
 ];
 const COURSE_REF = 'Course grade';
@@ -652,6 +652,13 @@ const FFN = {
   abs: (c, sid, a) => { const x = fnum(fev(c, sid, a[0])); return x == null ? null : Math.abs(x); },
   ifblank: (c, sid, a) => { const x = fev(c, sid, a[0]); return x == null || x === '' ? (a[1] ? fev(c, sid, a[1]) : null) : x; },
   letter: (c, sid, a) => { if (a.length !== 1) throw new Error('letter() takes one percentage, e.g. letter([Course grade])'); const x = fnum(fev(c, sid, a[0])); return x == null ? null : letterFor(c, x); },
+  // only EX is replaced (a blank stays blank); on a category, each excused item becomes y
+  ifnot: (c, sid, a) => {
+    if (!a.length || a.length > 2 || a[0].k !== 'ref' || a[0].r.k === 'course') throw new Error('ifnot() takes an item or category and a value, e.g. ifnot([Exam 1], 0)');
+    const y = a[1] ? fev(c, sid, a[1]) : null; if (Array.isArray(y)) throw new Error('The second value of ifnot() must be one value, not a category');
+    const one = it => getG(c, sid, it.id) === 'EX' ? y : fitem(c, sid, it);
+    return a[0].r.k === 'item' ? one(a[0].r.it) : a[0].r.items.map(one);
+  },
   if: (c, sid, a) => { const t = fev(c, sid, a[0]); if (t == null) return null; return (typeof t === 'string' ? t !== '' : !!t) ? (a[1] ? fev(c, sid, a[1]) : null) : (a[2] ? fev(c, sid, a[2]) : null); },
 };
 FFN.average = FFN.avg;
@@ -2551,7 +2558,7 @@ function formulaDialog(id) {
    <label class="field"><span>Formula</span><textarea id="f-fx" spellcheck="false" style="min-height:70px;font:13px ui-monospace,Menlo,Consolas,monospace" placeholder="e.g. max([Exam 1], [Exam 1 Retest])">${esc(it ? it.formula : '')}</textarea></label>
    <div class="row" style="margin:-4px 0 8px;flex-wrap:wrap;gap:6px">
      <select id="f-ins" aria-label="Insert an item or category"><option value="">Insert item or category…</option><optgroup label="Items">${others.map(x => `<option value="${esc('[' + x.name + ']')}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Categories (every item in it)">${catsUsed.map(k => `<option value="${esc('[' + k + ']')}">${esc(k)}</option>`).join('')}</optgroup><optgroup label="Course"><option value="[${COURSE_REF}]">${COURSE_REF} (%)</option></optgroup></select>
-     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'if(', 'letter('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
+     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'ifnot(', 'if(', 'letter('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
    </div>
    <div id="f-chk" class="note" style="margin:0 0 8px"></div>
    <div id="f-prev"></div>
