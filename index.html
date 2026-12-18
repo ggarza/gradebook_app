@@ -3070,7 +3070,7 @@ function trackerMsg(c, s, CG) {
   }
   const uniq = a => [...new Set(a)];
   if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '. ' + (L.handout.link ? 'Use the link or QR code below.' : 'Ask your instructor how to sign up.')});
-  if (wsNo.length) out.steps.push({lead: 'Resubmit these worksheets for credit:', text: uniq(wsNo).join(', ') + '. An exam retest doesn\'t give worksheet credit.'});
+  if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to your instructor.`}); }
   if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + '. Ask your instructor whether you may turn them in late.'});
   const need = +Rp?.ww || 0, m = +G.risk.margin || 0;
   if (L.ww && need > 0 && x.ww != null) {
