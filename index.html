@@ -97,6 +97,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .grid td.cell{text-align:right;font-variant-numeric:tabular-nums;cursor:cell;position:relative}
 .grid td.cell.text{text-align:left;color:#cdd3de}
 .grid td.cell.ex{color:var(--muted);font-style:italic}
+.grid td.cell.calc{cursor:default;font-style:italic}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
 .grid td.changed{background:var(--chg)}
 .grid td.over{color:var(--amber);font-weight:700}
 .grid td.unexp::after{content:"";position:absolute;top:5px;left:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
@@ -316,6 +317,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const clone = x => JSON.parse(JSON.stringify(x));
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+/* Formula columns: compiled formulas and values are cached per class until the data changes (FGEN goes up). */
+let FGEN = 0; const FC = new WeakMap();
+function isCalc(it) { return !!it && typeof it.formula === 'string'; }
 const CMD = isMac ? '⌘' : 'Ctrl+';
 const ALT = isMac ? '⌥' : 'Alt+';
 const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
@@ -423,9 +427,10 @@ function fixClass(c) {
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
+    if (isCalc(it)) { it.counts = !!it.counts && it.type === 'num'; it.export = !!it.export && it.type === 'num'; it.retestOf = null; continue; }
     it.retestOf ??= null; if (!it.retestOf) continue;
     const o = c.items.find(x => x.id === it.retestOf);
-    if (it.type !== 'num' || (o && (o === it || o.type !== 'num' || o.retestOf))) it.retestOf = null;
+    if (it.type !== 'num' || (o && (o === it || o.type !== 'num' || o.retestOf || isCalc(o)))) it.retestOf = null;
   }
   syncCats(c);
   return c;
@@ -479,7 +484,7 @@ function load() {
 }
 let DB = load();
 let saveTimer = null, saveErr = false, lastSnapDay = null;
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
+function save() { FGEN++; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   if (SAVE_BLOCKED) { setSaveState(); return; }
@@ -531,8 +536,9 @@ function snapshot(kind, label, data) {
 
 /* ================= Model helpers ================= */
 const cls = () => DB.classes.find(c => c.id === DB.cur) || null;
-const getG = (c, sid, iid) => { const r = c.g[sid]; return r && r[iid] != null ? String(r[iid]) : ''; };
+const getG = (c, sid, iid) => { const st = fstate(c), F = st.f.size && st.f.get(iid); if (F) return fcalc(c, sid, F, st); const r = c.g[sid]; return r && r[iid] != null ? String(r[iid]) : ''; };
 function setRaw(c, sid, iid, v) {
+  FGEN++;
   if (v === '' || v == null) { if (c.g[sid]) { delete c.g[sid][iid]; if (!Object.keys(c.g[sid]).length) delete c.g[sid]; } }
   else (c.g[sid] ||= {})[iid] = v;
 }
@@ -593,6 +599,7 @@ function itemStats(c, it) {
   return {n, total: act.length, mean: it.type === 'num' && k ? sum / k : null};
 }
 function unexportedCount(c, it) {
+  if (isCalc(it)) { const m = it.expSnap || {}; let n = 0; for (const s of c.students) if (!s.dropped && getG(c, s.id, it.id) !== (m[s.id] ?? '')) n++; return n; }
   const t = it.exportedAt || 0; let n = 0;
   for (const s of c.students) if (!s.dropped && getMod(c, s.id, it.id) > t) n++;
   return n;
@@ -604,6 +611,152 @@ function exportHeader(it) {
 function newClass(name) {
   const c = fixClass({id: uid(), name: name.trim(), created: Date.now(), students: [], items: [], g: {}, mod: {}, notes: {}, emails: []});
   DB.classes.push(c); return c;
+}
+
+/* ---- formula columns ---- */
+/* A formula item (it.formula is a string) is calculated for each student; its cells can't be typed or imported into.
+   Names: [Item name] or [Category] (a category is the list of its points items that aren't formulas); a one-word name works
+   without brackets. Blank and EX are skipped by sum/avg/min/max/count; other math with a blank gives a blank (ifblank(x, 0)
+   turns a blank into 0); a student excused from everything a points formula uses is EX there. A formula that counts toward the course grade replaces the items it uses there (see inGrade). */
+const FX_HELP = [
+  ['sum(…)', 'Total of the scores (blanks and EX skipped)'], ['avg(…)', 'Average of the scores'], ['min(…)', 'Lowest score'], ['max(…)', 'Highest score'],
+  ['count(…)', 'How many scores there are'], ['droplowest(n, …)', 'The scores without the n lowest, e.g. avg(droplowest(2, Quiz))'],
+  ['pct(x)', 'A score as a percentage of its item\'s “Out of”'], ['round(x, n)', 'Round to n decimals (0 if left out)'], ['abs(x)', 'Absolute value'],
+  ['ifblank(x, y)', 'x, or y when x is blank'], ['if(test, a, b)', 'a when the test is true, else b'],
+];
+const fnums = (c, sid, args) => args.flatMap(a => [fev(c, sid, a)].flat(Infinity)).filter(v => typeof v === 'number');
+const FFN = {
+  sum: (c, sid, a) => { const v = fnums(c, sid, a); return v.length ? v.reduce((x, y) => x + y, 0) : null; },
+  avg: (c, sid, a) => { const v = fnums(c, sid, a); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; },
+  min: (c, sid, a) => { const v = fnums(c, sid, a); return v.length ? Math.min(...v) : null; },
+  max: (c, sid, a) => { const v = fnums(c, sid, a); return v.length ? Math.max(...v) : null; },
+  count: (c, sid, a) => fnums(c, sid, a).length,
+  droplowest: (c, sid, a) => { const n = fnum(fev(c, sid, a[0])) || 0, v = fnums(c, sid, a.slice(1)).sort((x, y) => x - y); return v.slice(Math.min(Math.max(0, Math.floor(n)), Math.max(0, v.length - 1))); },
+  pct: (c, sid, a) => {
+    if (a.length !== 1 || a[0].k !== 'ref') throw new Error('pct() takes one item or category, e.g. pct([Exam 1])');
+    const one = it => { const v = fitem(c, sid, it); return typeof v === 'number' && +it.max > 0 ? v / +it.max * 100 : null; };
+    return a[0].r.k === 'item' ? one(a[0].r.it) : a[0].r.items.map(one);
+  },
+  round: (c, sid, a) => { const x = fnum(fev(c, sid, a[0])), n = a[1] ? fnum(fev(c, sid, a[1])) || 0 : 0; return x == null ? null : Math.round(x * 10 ** n) / 10 ** n; },
+  abs: (c, sid, a) => { const x = fnum(fev(c, sid, a[0])); return x == null ? null : Math.abs(x); },
+  ifblank: (c, sid, a) => { const x = fev(c, sid, a[0]); return x == null || x === '' ? (a[1] ? fev(c, sid, a[1]) : null) : x; },
+  if: (c, sid, a) => { const t = fev(c, sid, a[0]); if (t == null) return null; return (typeof t === 'string' ? t !== '' : !!t) ? (a[1] ? fev(c, sid, a[1]) : null) : (a[2] ? fev(c, sid, a[2]) : null); },
+};
+FFN.average = FFN.avg;
+const fnum = v => typeof v === 'number' ? v : null;
+function ftok(s) {
+  const out = []; let i = 0; s = String(s);
+  while (i < s.length) {
+    const ch = s[i], a = i;
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === '[') { const j = s.indexOf(']', i); if (j < 0) throw new Error('A “[” has no matching “]”'); out.push({t: 'name', v: s.slice(i + 1, j).trim(), a, b: j + 1}); i = j + 1; continue; }
+    if (ch === '"' || ch === '“') { const j = s.slice(i + 1).search(/["”]/); if (j < 0) throw new Error('A quote has no closing quote'); out.push({t: 'str', v: s.slice(i + 1, i + 1 + j), a, b: i + j + 2}); i += j + 2; continue; }
+    const m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)) || /^[\p{L}_][\p{L}\p{N}_]*/u.exec(s.slice(i));
+    if (m) { out.push({t: /^[\d.]/.test(m[0]) ? 'num' : 'id', v: /^[\d.]/.test(m[0]) ? +m[0] : m[0], a, b: i + m[0].length}); i += m[0].length; continue; }
+    const two = s.slice(i, i + 2);
+    if (['<=', '>=', '<>', '!=', '=='].includes(two)) { out.push({t: 'op', v: two === '!=' ? '<>' : two === '==' ? '=' : two, a, b: i + 2}); i += 2; continue; }
+    if ('+-*/^(),<>='.includes(ch)) { out.push({t: 'op', v: ch, a, b: i + 1}); i++; continue; }
+    throw new Error(`“${ch}” isn't allowed in a formula`);
+  }
+  return out;
+}
+function fparse(src) {
+  const T = ftok(src); let p = 0;
+  const isOp = v => T[p] && T[p].t === 'op' && T[p].v === v, shown = t => `“${src.slice(t.a, t.b)}”`;
+  const need = v => { if (!isOp(v)) throw new Error(T[p] ? `Expected “${v}” before ${shown(T[p])}` : `Expected “${v}” at the end`); p++; };
+  const cmp = () => { let l = add(); while (T[p] && T[p].t === 'op' && ['<', '>', '<=', '>=', '=', '<>'].includes(T[p].v)) { const o = T[p++].v; l = {k: 'bin', o, l, r: add()}; } return l; };
+  const add = () => { let l = mul(); while (isOp('+') || isOp('-')) { const o = T[p++].v; l = {k: 'bin', o, l, r: mul()}; } return l; };
+  const mul = () => { let l = un(); while (isOp('*') || isOp('/')) { const o = T[p++].v; l = {k: 'bin', o, l, r: un()}; } return l; };
+  const un = () => { if (isOp('-')) { p++; return {k: 'neg', x: un()}; } if (isOp('+')) { p++; return un(); } const b = atom(); if (isOp('^')) { p++; return {k: 'bin', o: '^', l: b, r: un()}; } return b; };
+  const atom = () => {
+    const t = T[p]; if (!t) throw new Error('The formula ends too soon');
+    if (t.t === 'num' || t.t === 'str') { p++; return {k: t.t, v: t.v}; }
+    if (t.t === 'name') { p++; return {k: 'ref', name: t.v}; }
+    if (t.t === 'id') {
+      p++; if (!isOp('(')) return {k: 'ref', name: t.v};
+      const f = t.v.toLowerCase(); if (!FFN[f]) throw new Error(`There's no function called “${t.v}”`);
+      p++; const args = []; if (!isOp(')')) { args.push(cmp()); while (isOp(',')) { p++; args.push(cmp()); } } need(')');
+      return {k: 'fn', f, args};
+    }
+    if (isOp('(')) { p++; const e = cmp(); need(')'); return e; }
+    throw new Error(`Unexpected ${shown(t)}`);
+  };
+  if (!T.length) throw new Error('Type a formula');
+  const e = cmp(); if (p < T.length) throw new Error(`Unexpected ${shown(T[p])}`);
+  return e;
+}
+/* Attach each name to its item or category, and collect the items the formula uses. */
+function fbind(c, self, n, refs) {
+  if (n.k === 'ref') {
+    const k = normN(n.name);
+    if (normN(self.name) === k) throw new Error('A formula can\'t use its own column');
+    const it = c.items.find(x => x !== self && normN(x.name) === k);
+    if (it) { n.r = {k: 'item', it}; refs.add(it.id); return; }
+    const items = c.items.filter(x => x.type === 'num' && !isCalc(x) && normN(x.cat) === k);
+    if (!items.length && !c.grading.cats.some(x => normN(x.name) === k)) throw new Error(`There's no item or category called “${n.name}”${/\s/.test(n.name) ? '' : '. Names with spaces go in [brackets]'}`);
+    n.r = {k: 'cat', items}; for (const x of items) refs.add(x.id); return;
+  }
+  for (const x of [n.l, n.r, n.x, ...(n.args || [])]) if (x && typeof x === 'object' && x.k) fbind(c, self, x, refs);
+}
+/* A score as a formula sees it: a number, text, or null for blank and EX. */
+function fitem(c, sid, it) { const v = getG(c, sid, it.id); if (v === '' || v === 'EX') return null; return it.type === 'num' && isFinite(+v) ? +v : v; }
+function fev(c, sid, n) {
+  if (n.k === 'num' || n.k === 'str') return n.v;
+  if (n.k === 'ref') return n.r.k === 'item' ? fitem(c, sid, n.r.it) : n.r.items.map(it => fitem(c, sid, it));
+  if (n.k === 'fn') return FFN[n.f](c, sid, n.args);
+  if (n.k === 'neg') { const x = fnum(fev(c, sid, n.x)); return x == null ? null : -x; }
+  const a = fev(c, sid, n.l), b = fev(c, sid, n.r);
+  if (Array.isArray(a) || Array.isArray(b)) throw new Error('A category is a list of scores: use it inside sum(), avg(), min(), max() or count()');
+  if ((n.o === '=' || n.o === '<>') && (typeof a === 'string' || typeof b === 'string')) return (fold(a ?? '') === fold(b ?? '')) === (n.o === '=') ? 1 : 0;
+  const x = fnum(a), y = fnum(b); if (x == null || y == null) return null;
+  switch (n.o) {
+    case '+': return x + y; case '-': return x - y; case '*': return x * y; case '/': return y === 0 ? null : x / y; case '^': return x ** y;
+    case '<': return +(x < y); case '>': return +(x > y); case '<=': return +(x <= y); case '>=': return +(x >= y); case '=': return +(Math.abs(x - y) < 1e-9); case '<>': return +(Math.abs(x - y) >= 1e-9);
+  }
+}
+/* Compiled formulas for a class, rebuilt after any change (FGEN goes up on every save and grade write). out = items replaced by counting formulas. */
+function fstate(c) {
+  let st = FC.get(c); if (st && st.gen === FGEN) return st;
+  st = {gen: FGEN, f: new Map(), vals: new Map(), out: new Map()}; FC.set(c, st);
+  const calc = c.items.filter(isCalc); if (!calc.length) return st;
+  for (const it of calc) { const F = {it, ast: null, err: '', refs: new Set()}; try { F.ast = fparse(it.formula); fbind(c, it, F.ast, F.refs); } catch (e) { F.err = e.message; } st.f.set(it.id, F); }
+  const reaches = (from, to, seen = new Set()) => [...st.f.get(from).refs].some(r => r === to || (st.f.has(r) && !seen.has(r) && (seen.add(r), reaches(r, to, seen))));
+  for (const [id, F] of st.f) if (!F.err && reaches(id, id)) F.err = 'This formula uses another formula column that uses this one';
+  for (const it of calc) { const F = st.f.get(it.id); if (it.counts && it.type === 'num' && !F.err) for (const r of F.refs) { const a = st.out.get(r) || []; a.push(it); st.out.set(r, a); } }
+  return st;
+}
+function fcalc(c, sid, F, st) {
+  const k = sid + '|' + F.it.id; if (st.vals.has(k)) return st.vals.get(k);
+  st.vals.set(k, ''); let out = '';
+  if (!F.err) {
+    try {
+      const v = fev(c, sid, F.ast);
+      if (Array.isArray(v)) throw new Error('The result is a list of scores: put the category inside sum(), avg(), min(), max() or count()');
+      if (typeof v === 'number') out = isFinite(v) ? String(Math.round(v * 100) / 100) : '';
+      else if (v != null && F.it.type !== 'num') out = String(v);   // text in a points column is left blank
+    } catch (e) { F.err = e.message; }
+    // excused from everything it uses (all blank or EX, at least one EX): excused here too
+    if (out === '' && !F.err && F.it.type === 'num' && F.refs.size) { const vs = [...F.refs].map(r => getG(c, sid, r)); if (vs.includes('EX') && vs.every(v => v === '' || v === 'EX')) out = 'EX'; }
+  }
+  st.vals.set(k, out); return out;
+}
+/* Does an item count toward the course grade? Not a display-only formula, and not an item a counting formula replaces. */
+function inGrade(c, it) {
+  if (!isCalc(it) && !c.items.some(isCalc)) return true;
+  const st = fstate(c); if (st.out.has(it.id)) return false;
+  return !isCalc(it) || (!!it.counts && it.type === 'num' && !st.f.get(it.id)?.err);
+}
+const fError = (c, it) => isCalc(it) ? fstate(c).f.get(it.id)?.err || '' : '';
+/* Keep formulas working when an item or category is renamed: rewrite [Old] (or Old) as [New]. */
+function renameRefs(c, from, to) {
+  if (normN(from) === normN(to)) return;
+  for (const it of c.items) {
+    if (!isCalc(it)) continue; let T; try { T = ftok(it.formula); } catch { continue; }
+    let s = it.formula;
+    for (let i = T.length - 1; i >= 0; i--) { const t = T[i], fn = t.t === 'id' && T[i + 1]?.t === 'op' && T[i + 1].v === '(';
+      if ((t.t === 'name' || (t.t === 'id' && !fn)) && normN(t.v) === normN(from)) s = s.slice(0, t.a) + '[' + to + ']' + s.slice(t.b); }
+    it.formula = s;
+  }
 }
 
 /* ---- course grade ---- */
@@ -627,7 +780,7 @@ function effScore(c, sid, it, RT) {
 /* An item counts toward grades once any active student has a score on it (or on its retest); from then on a blank counts as 0. EX (excused) never counts. Retests are never in this set: they count through their original. */
 function givenSet(c) {
   const act = c.students.filter(s => !s.dropped), RT = retestMap(c);
-  return new Set(c.items.filter(it => !retestOrig(c, it) && act.some(s => isScore(effScore(c, s.id, it, RT).v))).map(it => it.id));
+  return new Set(c.items.filter(it => !retestOrig(c, it) && inGrade(c, it) && act.some(s => isScore(effScore(c, s.id, it, RT).v))).map(it => it.id));
 }
 function catResult(c, sid, giv, k) {
   const rows = [], RT = retestMap(c);
@@ -976,12 +1129,13 @@ function arrowFor(key) {
 }
 function thItem(c, it) {
   const st = itemStats(c, it);
-  const meta = (it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
-  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat)}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
+  const meta = (isCalc(it) ? `<span class="ifx">ƒ</span>${fError(c, it) ? '<span class="bad">error</span> · ' : ''}` : '') + (it.type === 'num' ? '/' + esc(it.max) : 'text') + ' · ' + st.n + '/' + st.total + (st.mean != null ? ' · ' + Math.round(st.mean) + '%' : '');
+  return `<th class="item" data-key="${it.id}" title="${esc(it.name)}${it.type === 'num' ? ' (out of ' + esc(it.max) + ')' : ''}, ${esc(it.cat)}: ${st.n} of ${st.total} graded${st.mean != null ? ', class average ' + fmtPct(st.mean) : ''}${retestOrig(c, it) ? `. Retest of ${esc(retestOrig(c, it).name)}: the better score counts` : ''}${isCalc(it) ? `. Formula: ${esc(it.formula)}${fError(c, it) ? ` (problem: ${esc(fError(c, it))})` : it.counts ? ' (counts toward the course grade)' : ' (shown only, doesn\'t count)'}` : ''}${fstate(c).out.has(it.id) ? `. Counted through ${esc(fstate(c).out.get(it.id).map(x => x.name).join(', '))}` : ''}. Click to sort, Shift+click for a second sort, double-click to edit the item."><div class="iname">${esc(it.name)}${arrowFor(it.id)}</div><div class="imeta">${meta}</div></th>`;
 }
 function cellHTML(c, s, it) {
   const v = getG(c, s.id, it.id), k = s.id + '|' + it.id, note = getNote(c, s.id, it.id);
-  let cl = 'cell ' + it.type; const tips = [];
+  let cl = 'cell ' + it.type + (isCalc(it) ? ' calc' : ''); const tips = [];
+  if (isCalc(it)) tips.push(fError(c, it) ? `Formula problem: ${fError(c, it)}` : `Calculated: ${it.formula}`);
   if (S.orig.has(k) && S.orig.get(k) !== v) cl += ' changed';
   if (getMod(c, s.id, it.id) > (it.exportedAt || 0)) cl += ' unexp';
   if (v === 'EX') { cl += ' ex'; tips.push('Excused: left out of averages'); }
@@ -1185,6 +1339,7 @@ function tabMove(d) {
 function startEdit(initial) {
   const td = activeTd(); const c = cls(); if (!td || !c) return;
   const it = itemById(c, S.act.iid), sid = S.act.sid;
+  if (isCalc(it)) { toast(`${it.name} is calculated by its formula.`); return; }
   const cur = getG(c, sid, it.id);
   S.editing = {sid, iid: it.id};
   td.classList.add('editing'); td.innerHTML = `<input class="cellin" type="text" ${it.type === 'num' ? 'inputmode="decimal"' : ''} spellcheck="${it.type === 'text'}">`;
@@ -1229,7 +1384,8 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
 }
 function pushUndo(entry) { S.undo.push(entry); if (S.undo.length > 500) S.undo.shift(); S.redo = []; }
 function setGrade(sid, iid, v, rec = true) {
-  const c = cls(); const old = getG(c, sid, iid);
+  const c = cls(); if (isCalc(itemById(c, iid))) return false;
+  const old = getG(c, sid, iid);
   if (old === String(v)) return false;
   const oldMod = getMod(c, sid, iid), t = Date.now(), k = sid + '|' + iid;
   if (!S.orig.has(k)) S.orig.set(k, old);
@@ -1528,8 +1684,8 @@ const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) =
 /* Every graded points item (anyone has a score): class average, how many are missing, how many scored below passing, flags. */
 function assignRows(c, CG) {
   const act = c.students.filter(s => !s.dropped), pass = passPct(c), RT = retestMap(c);
-  return c.items.filter(it => it.type === 'num' && (CG.giv.has(it.id) || (retestOrig(c, it) && act.some(s => isScore(getG(c, s.id, it.id)))))).map(it => {
-    const st = itemStats(c, it), rt = !!retestOrig(c, it);
+  return c.items.filter(it => it.type === 'num' && (CG.giv.has(it.id) || ((retestOrig(c, it) || !inGrade(c, it)) && act.some(s => isScore(getG(c, s.id, it.id)))))).map(it => {
+    const st = itemStats(c, it), rt = !!retestOrig(c, it) || !inGrade(c, it);
     let miss = 0, low = 0, over = 0, ex = 0; const missWho = [];
     for (const s of act) {
       const v = getG(c, s.id, it.id);
@@ -1723,6 +1879,7 @@ function applyCells(c, changes, src, label) {
   const bt = uid(), t = Date.now(), undoEntry = [];
   for (const ch of changes) {
     if (!stuById(c, ch.sid) || !itemById(c, ch.iid)) continue;
+    if (ch.k !== 'n' && isCalc(itemById(c, ch.iid))) continue;
     if (ch.k === 'n') {
       const old = getNote(c, ch.sid, ch.iid), nn = ch.to ? {text: ch.to, at: t} : null;
       if ((old?.text || '') === (ch.to || '')) continue;
@@ -1934,14 +2091,15 @@ function renderSetup() {
   for (const id of [...S.itemSel]) if (!itemById(c, id)) S.itemSel.delete(id);
   const catOpts = (cur, extra = '') => catNames(c).map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('') + extra;
   const NEWCAT = '<option value="__newcat__">＋ New category…</option>';
+  const fx = fstate(c);
   const itemsRows = c.items.map((it, i) => {
     const st = itemStats(c, it), orig = retestOrig(c, it);
     const catCell = orig ? `<span title="A retest is always in its original's category">${esc(it.cat)}</span>`
       : `<select data-icat aria-label="Category of ${esc(it.name)}" style="max-width:170px;padding:3px 6px">${catOpts(it.cat, NEWCAT)}</select>`;
     return `<tr data-id="${it.id}"><td><input type="checkbox" data-isel ${S.itemSel.has(it.id) ? 'checked' : ''} aria-label="Select ${esc(it.name)}"></td><td class="r"><button class="btn small ghost grip" data-act="grip" title="Drag to move. Or focus and press ↑/↓ (Home/End: first/last).">⠿</button><button class="btn small ghost" data-act="up" ${i ? '' : 'disabled'} title="Move earlier (Shift+click: to the top)">↑</button><button class="btn small ghost" data-act="down" ${i < c.items.length - 1 ? '' : 'disabled'} title="Move later (Shift+click: to the bottom)">↓</button></td>
-      <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}</td><td>${catCell}</td><td>${it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
+      <td><b>${esc(it.name)}</b>${orig ? ` <span class="dim" style="font-size:12px">retest of ${esc(orig.name)}</span>` : ''}${fx.out.has(it.id) ? ` <span class="dim" style="font-size:12px">counts through ${esc(fx.out.get(it.id).map(x => x.name).join(', '))}</span>` : ''}${isCalc(it) ? `<div class="dim" style="font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:normal" title="${esc(it.formula)}">= ${esc(it.formula.length > 70 ? it.formula.slice(0, 70) + '…' : it.formula)}</div>${fError(c, it) ? `<div class="bad" style="font-size:12px">${esc(fError(c, it))}</div>` : ''}` : ''}</td><td>${catCell}</td><td>${isCalc(it) ? `<span title="${it.counts ? 'Counts toward the course grade' : 'Shown only; doesn\'t count'}">ƒ Formula${it.counts ? '' : ' <span class="dim">(shown)</span>'}</span>` : it.type === 'num' ? 'Points' : 'Comment'}</td><td class="r">${it.type === 'num' ? esc(it.max) : '—'}</td>
       <td class="r">${st.n}/${st.total}${st.mean != null ? ' · ' + fmtPct(st.mean) : ''}</td>
-      <td>${it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
+      <td>${isCalc(it) && !it.export ? '<span class="dim">not exported</span>' : it.bsHeader ? '<span class="tag okk" title="' + esc(it.bsHeader) + '">in Brightspace</span>' : it.exportedAt ? '<span class="tag">exported</span>' : '<span class="tag new">new</span>'}</td>
       <td class="r"><button class="btn small" data-act="edit">Edit</button></td></tr>`;
   }).join('');
   const stuRows = c.students.map(s => `<tr data-sid="${s.id}" class="${s.dropped ? 'dropped' : ''}"><td><b>${fullName(s)}</b></td><td>${esc(dispUser(s))}</td><td>${esc(s.orgId || '')}</td><td>${esc(s.email || '')}</td>
@@ -2006,6 +2164,7 @@ $('#v-setup').addEventListener('change', e => {
       const nn = t.value.trim(); if (!nn) { t.value = k.name; return; }
       if (G.cats.some(x => x !== k && x.name === nn)) { toast(`There's already a category named “${nn}”`, {warn: true}); t.value = k.name; return; }
       for (const it of c.items) if (it.cat === k.name) it.cat = nn;
+      renameRefs(c, k.name, nn);
       if (G.risk.examCat === k.name) G.risk.examCat = nn;
       k.name = nn;
     } else if (f === 'weight') k.weight = Math.max(0, +t.value || 0);
@@ -2193,7 +2352,7 @@ function itemDialog(id) {
   const hasGrades = it && c.students.some(s => getG(c, s.id, it.id) !== '');
   const cats = [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat)])];
   const hasRetests = it && c.items.some(x => x.retestOf === it.id);
-  const origs = c.items.filter(x => x.type === 'num' && x !== it && !x.retestOf);
+  const origs = c.items.filter(x => x.type === 'num' && x !== it && !x.retestOf && !isCalc(x));
   const body = `
    <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(it ? it.name : '')}" placeholder="e.g. Exam 1, Quiz 3, Worksheet C1"></label>
    <div class="two">
@@ -2220,6 +2379,7 @@ function itemDialog(id) {
         if (rt && !it && $('#f-series', d)?.checked) { toast('A numbered series can\'t be a retest. Add the retest on its own.', {warn: true}); return false; }
         if (it) {
           if (c.items.some(x => x !== it && normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
+          if (it.name !== name) renameRefs(c, it.name, name);
           it.name = name; it.cat = catIn || autoCat(name); if (!hasGrades) it.type = type; if (it.type === 'num') it.max = max;
           if (!hasRetests) it.retestOf = it.type === 'num' ? rt : null;
         } else {
@@ -2288,7 +2448,7 @@ function restoreBin(id) {
 }
 async function deleteItem(id) {
   const c = cls(); const it = itemById(c, id); const st = itemStats(c, it);
-  if (!(await confirmDlg('Delete grade item', `Delete <b>${esc(it.name)}</b>${st.n ? ` and its <b>${st.n}</b> grade${st.n === 1 ? '' : 's'}` : ''}? It's kept in Manage data → Recently deleted for 30 days. This doesn't change anything in Brightspace.`, 'Delete', true))) return;
+  if (!(await confirmDlg(isCalc(it) ? 'Delete formula column' : 'Delete grade item', `Delete <b>${esc(it.name)}</b>${st.n && !isCalc(it) ? ` and its <b>${st.n}</b> grade${st.n === 1 ? '' : 's'}` : ''}?${fstate(c).f.size > 1 || [...fstate(c).f.values()].some(F => F.refs.has(it.id)) ? ' Formulas that use it will show a problem until you fix them.' : ''} It's kept in Manage data → Recently deleted for 30 days. This doesn't change anything in Brightspace.`, 'Delete', true))) return;
   const g = {}, mod = {}, notes = {};
   for (const sid in c.g) if (c.g[sid][id] != null) g[sid] = c.g[sid][id];
   for (const sid in c.mod) if (c.mod[sid][id]) mod[sid] = c.mod[sid][id];
@@ -2884,7 +3044,7 @@ function planImport() {
   I.missing = c ? c.students.filter(s => !s.dropped && !used.has(s.id)) : [];
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
-    if (c) it = c.items.find(x => x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
+    if (c) it = c.items.find(x => !isCalc(x) && x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base)) || c.items.find(x => !isCalc(x) && normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
     return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null), newName: null, newCat: null};
   });
   I.dupCols = an.cols.filter(col => col.dup);
@@ -2970,7 +3130,7 @@ function renderImportCard() {
   const classOpts = DB.classes.slice().sort((a, b) => natCmp(a.name, b.name)).map(x => `<option value="${x.id}" ${x.id === I.target ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
   const itemRows = I.items.map((p, k) => {
     const it = c && p.mapTo !== 'new' ? itemById(c, p.mapTo) : null;
-    const opts = c ? c.items.filter(x => x.type === p.col.type || p.col.type === 'num') : [];
+    const opts = c ? c.items.filter(x => !isCalc(x) && (x.type === p.col.type || p.col.type === 'num')) : [];
     const maxCell = p.mapTo === 'new' && p.col.type === 'num'
       ? `<input type="number" class="sm" data-max="${k}" min="0.01" step="any" value="${esc(p.max ?? 100)}" ${p.include ? '' : 'disabled'}>${p.col.max ? '' : ' <span class="warn" style="font-size:12px" title="The header doesn\'t say; check it">check</span>'}`
       : it && it.type === 'num' ? `<span class="muted">${esc(it.max)}</span>` : '<span class="dim">—</span>';
@@ -3178,17 +3338,20 @@ const expDefSort = inDialog => inDialog ? {key: 'edited', dir: -1} : {key: 'orde
 function expState(inDialog = false) { const u = cui(); const k = inDialog ? 'expo' : 'exp'; u[k] ||= {}; const X = u[k]; X.q ??= ''; X.cats ||= []; X.status ||= 'all'; X.sort ||= expDefSort(inDialog); return X; }
 function lastEdited(c, it) { let m = 0; for (const s of c.students) { const t = getMod(c, s.id, it.id); if (t > m) m = t; } return m; }
 function expStatusOf(c, it) { return !it.exportedAt ? 'never' : unexportedCount(c, it) ? 'changed' : 'current'; }
+/* Items that can be exported: every item except formula columns not marked for export. */
+const expItems = c => c.items.filter(it => !isCalc(it) || (it.export && it.type === 'num'));
 function renderExportCard(c, inDialog = false) {
-  if (!c.items.length) return `<div class="card full"><h2>Export for Brightspace</h2><p class="sub">This class has no grade items yet.</p></div>`;
-  if (!S.expSel) S.expSel = new Set(c.items.filter(it => unexportedCount(c, it) > 0 || (!it.exportedAt && itemStats(c, it).n > 0)).map(it => it.id));
+  const EI = expItems(c);
+  if (!EI.length) return `<div class="card full"><h2>Export for Brightspace</h2><p class="sub">This class has no grade items yet.</p></div>`;
+  if (!S.expSel) S.expSel = new Set(EI.filter(it => unexportedCount(c, it) > 0 || (!it.exportedAt && itemStats(c, it).n > 0)).map(it => it.id));
   for (const id of [...S.expSel]) if (!itemById(c, id)) S.expSel.delete(id);
   const X = expState(inDialog);
-  const cats = []; for (const it of c.items) if (!cats.includes(it.cat)) cats.push(it.cat);
+  const cats = []; for (const it of EI) if (!cats.includes(it.cat)) cats.push(it.cat);
   X.cats = X.cats.filter(k => cats.includes(k));
-  const info = new Map(c.items.map((it, i) => [it.id, {i, st: itemStats(c, it), n: unexportedCount(c, it), status: expStatusOf(c, it), ed: lastEdited(c, it)}]));
-  const counts = {all: c.items.length, changed: 0, never: 0, current: 0, checked: S.expSel.size};
-  for (const it of c.items) counts[info.get(it.id).status]++;
-  let list = c.items.slice();
+  const info = new Map(EI.map((it, i) => [it.id, {i, st: itemStats(c, it), n: unexportedCount(c, it), status: expStatusOf(c, it), ed: lastEdited(c, it)}]));
+  const counts = {all: EI.length, changed: 0, never: 0, current: 0, checked: S.expSel.size};
+  for (const it of EI) counts[info.get(it.id).status]++;
+  let list = EI.slice();
   if (X.cats.length) list = list.filter(it => X.cats.includes(it.cat));
   if (X.status === 'checked') list = list.filter(it => S.expSel.has(it.id));
   else if (X.status !== 'all') list = list.filter(it => info.get(it.id).status === X.status);
@@ -3210,7 +3373,7 @@ function renderExportCard(c, inDialog = false) {
     return `<tr><td><input type="checkbox" data-exp="${it.id}" ${S.expSel.has(it.id) ? 'checked' : ''} aria-label="Export ${esc(it.name)}"></td><td><b>${esc(it.name)}</b>${it.bsHeader ? '' : ' <span class="tag new" title="Brightspace will create this item on import">new in Brightspace</span>'}</td>
       <td>${esc(it.cat)}</td><td class="r">${x.st.n}/${x.st.total}</td><td>${status}</td><td class="muted" style="white-space:nowrap">${x.ed ? esc(fmtDate(x.ed)) : '—'}</td><td class="muted" style="white-space:nowrap">${it.exportedAt ? esc(fmtDate(it.exportedAt)) : '—'}</td></tr>`;
   }).join('');
-  const sel = c.items.filter(it => S.expSel.has(it.id));
+  const sel = EI.filter(it => S.expSel.has(it.id));
   const hiddenSel = sel.filter(it => !list.includes(it)).length;
   const anyNew = sel.some(it => !it.bsHeader);
   const anyEx = sel.some(it => c.students.some(s => getG(c, s.id, it.id) === 'EX'));
@@ -3225,7 +3388,7 @@ function renderExportCard(c, inDialog = false) {
       ${filtered ? '<button class="btn small ghost" data-exs="clearf">Clear filters</button>' : ''}
     </div>
     <div class="row" style="margin-bottom:8px"><button class="btn small" data-exs="changed" title="Check every item with changes since its last export (and never-exported items that have grades)">Select changed</button><button class="btn small" data-exs="shown" ${list.some(it => !S.expSel.has(it.id)) ? '' : 'disabled'}>Select all shown</button><button class="btn small" data-exs="unshown" ${list.some(it => S.expSel.has(it.id)) ? '' : 'disabled'}>Clear shown</button><button class="btn small" data-exs="none" ${sel.length ? '' : 'disabled'}>Clear all</button>
-      <span class="muted" style="font-size:12.5px">Showing ${list.length} of ${c.items.length} · <b style="color:var(--text)">${sel.length}</b> checked${hiddenSel ? ` · <span class="warn">${hiddenSel} checked but hidden by the filters (still exported)</span>` : ''}</span></div>
+      <span class="muted" style="font-size:12.5px">Showing ${list.length} of ${EI.length} · <b style="color:var(--text)">${sel.length}</b> checked${hiddenSel ? ` · <span class="warn">${hiddenSel} checked but hidden by the filters (still exported)</span>` : ''}</span></div>
     <div class="tblwrap" ${inDialog ? 'style="max-height:42vh"' : ''}><table class="list"><thead><tr><th></th>${th('name', 'Item')}${th('cat', 'Category')}${th('graded', 'Graded', 'r')}${th('status', 'Status')}${th('edited', 'Last edited')}${th('when', 'Last exported')}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="muted">No items match these filters.</td></tr>`}</tbody></table></div>
     ${X.sort.key !== expDefSort(inDialog).key ? `<p class="dim" style="font-size:12px;margin:6px 0 0">Click the sorted header again to reverse, a third time to go back to ${inDialog ? 'last edited' : 'column order'}.</p>` : ''}
     ${nDropped ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="expDropped" ${S.expDropped ? 'checked' : ''}> Include ${plural(nDropped, 'dropped student')}</label>` : ''}
@@ -3246,12 +3409,12 @@ function buildExport(c, items, inclDropped) {
   return {text: lines.join('\r\n') + '\r\n', n: stu.length};
 }
 function doExport() {
-  const c = cls(); const items = c.items.filter(it => S.expSel.has(it.id));
+  const c = cls(); const items = expItems(c).filter(it => S.expSel.has(it.id));
   const heads = items.map(exportHeader); const dup = heads.find((h, i) => heads.indexOf(h) !== i);
   if (dup) { toast(`Two checked items would both export as “${dup}”. Rename one in Set up class.`, {warn: true}); return; }
   const {text, n} = buildExport(c, items, S.expDropped);
   download(safeName(`${c.name} for Brightspace ${today()}.csv`), text);
-  const now = Date.now(); for (const it of items) it.exportedAt = now;
+  const now = Date.now(); for (const it of items) { it.exportedAt = now; if (isCalc(it)) it.expSnap = Object.fromEntries(c.students.map(s => [s.id, getG(c, s.id, it.id)]).filter(([, v]) => v !== '')); }
   S.expSel = new Set(); save(); refreshExport();
   const msg = `Downloaded ${plural(items.length, 'item')} for ${n} students. Import it in Brightspace: Grades → Import.`;
   if (DB.ui.openBsAfter) {   // still inside the click, so the browser allows the new tab
@@ -3272,7 +3435,7 @@ function expClick(e) {
   const b = e.target.closest('[data-exs]'); if (!b) return false;
   const a = b.dataset.exs, root = b.closest('[data-exproot]');
   if (a === 'openbs') return true;
-  if (a === 'changed') S.expSel = new Set(c.items.filter(it => unexportedCount(c, it) > 0 || (!it.exportedAt && itemStats(c, it).n > 0)).map(it => it.id));
+  if (a === 'changed') S.expSel = new Set(expItems(c).filter(it => unexportedCount(c, it) > 0 || (!it.exportedAt && itemStats(c, it).n > 0)).map(it => it.id));
   else if (a === 'shown' || a === 'unshown') { for (const cb of $$('[data-exp]', root)) a === 'shown' ? S.expSel.add(cb.dataset.exp) : S.expSel.delete(cb.dataset.exp); }
   else if (a === 'none') S.expSel = new Set();
   else if (a === 'clearf') { const X = expState(inDlg); X.q = ''; X.cats = []; X.status = 'all'; save(); }
@@ -3456,7 +3619,8 @@ function planMerge(here, inc) {
   for (const s of inc.students) {
     const hs = p.stuMap.get(s.id);
     for (const it of inc.items) {
-      const hi = p.itemMap.get(it.id), v = getG(inc, s.id, it.id), n = getNote(inc, s.id, it.id);
+      // formula columns are calculated on each side, never merged as grades
+      const hi = p.itemMap.get(it.id), v = isCalc(it) || isCalc(itemById(here, hi)) ? '' : getG(inc, s.id, it.id), n = getNote(inc, s.id, it.id);
       if (v !== '') {
         if (!hs || !hi) p.fills++;
         else { const hv = getG(here, hs, hi);
