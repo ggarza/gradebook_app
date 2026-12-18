@@ -64,7 +64,7 @@ kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel3);bor
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 table.list tr.sel td{background:rgba(91,157,255,.10)}
 .ltbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--panel2);margin:6px 0;min-width:80px}.ltbar i{display:block}
-#ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
+#ltChips.ownline{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
 .chip{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text)}
 .chip.on{background:rgba(91,157,255,.18);border-color:var(--accent);color:var(--text)}
@@ -1400,7 +1400,12 @@ function renderFilterUI() {
   const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
-  $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${k ? esc(k) : NOCAT}" title="Show only ${k ? esc(k) + ' items (formula columns in ' + esc(k) + ' too)' : 'items without a category'}. Click more chips to add their categories.">${esc(catLabel(k))}</button>`).join('') : '';
+  // a class graded by learning targets filters with the target controls (Worksheet / Exam, groups, targets) in place of the
+  // category chips; a weighted class that has target items keeps its chips, with the target controls on a line of their own
+  const ltRow = isLT(c) && ltTargets(c).length > 0; if (ltRow) S.cats.clear();
+  $('#ltChips').classList.toggle('ownline', !ltRow);
+  $('#catChips').hidden = ltRow;
+  $('#catChips').innerHTML = !ltRow && cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${k ? esc(k) : NOCAT}" title="Show only ${k ? esc(k) + ' items (formula columns in ' + esc(k) + ' too)' : 'items without a category'}. Click more chips to add their categories.">${esc(catLabel(k))}</button>`).join('') : '';
   renderLtChips(c);
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
