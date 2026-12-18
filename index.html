@@ -1339,7 +1339,7 @@ function tabMove(d) {
 function startEdit(initial) {
   const td = activeTd(); const c = cls(); if (!td || !c) return;
   const it = itemById(c, S.act.iid), sid = S.act.sid;
-  if (isCalc(it)) { toast(`${it.name} is calculated by its formula.`); return; }
+  if (isCalc(it)) { toast(`${it.name} is calculated by its formula. Double-click its header to edit the formula.`); return; }
   const cur = getG(c, sid, it.id);
   S.editing = {sid, iid: it.id};
   td.classList.add('editing'); td.innerHTML = `<input class="cellin" type="text" ${it.type === 'num' ? 'inputmode="decimal"' : ''} spellcheck="${it.type === 'text'}">`;
@@ -2106,7 +2106,7 @@ function renderSetup() {
       <td class="r">${s.dropped ? `<span class="tag chg">dropped${s.droppedAt ? ' ' + esc(new Date(s.droppedAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})) : ''}</span> ` : ''}<button class="btn small" data-act="sum">Summary</button> <button class="btn small" data-act="sedit">Edit</button> <button class="btn small ghost" data-act="drop">${s.dropped ? 'Restore' : 'Drop'}</button></td></tr>`).join('');
   v.innerHTML = `<div class="cards stack">
    ${courseCardHTML(c)}
-   <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn primary" data-act="add">＋ Add item</button></div>
+   <div class="card"><div class="row"><h2>Grade items</h2><span class="muted">${c.items.length}</span><div class="grow"></div>${c.items.length > 1 ? `<select data-arrange aria-label="Arrange items"><option value="">Arrange…</option><option value="cat">By category, then name</option><option value="catkeep">By category, keeping order within</option><option value="name">By name</option><option value="rev">Reverse order</option></select>` : ''}${c.items.length ? '<button class="btn" data-act="byname" title="Move every item whose name contains a word into a category">Assign by name…</button>' : ''}<button class="btn" data-act="addfx" title="A column calculated from other items, e.g. the best of an exam and its retest">ƒ Add formula column</button><button class="btn primary" data-act="add">＋ Add item</button></div>
      <p class="sub">Columns in the grid, in this order: drag ⠿ to move an item, or use Arrange. Change a category in its row, or check several items (Shift+click for a range) to set them at once. Points items are scored out of their maximum (usually 100); comment items hold text feedback. The category decides which course-grade category an item counts in.</p>
      ${S.itemSel.size ? `<div class="row note" style="margin:0 0 8px"><b>${plural(S.itemSel.size, 'item')} checked</b><span class="muted">Set category</span><select data-bulkcat aria-label="Category for the checked items"><option value="">Choose…</option>${catOpts('', NEWCAT)}</select><div class="grow"></div><button class="btn small ghost" data-act="selclear">Uncheck all</button></div>` : ''}
      ${c.items.length ? `<div class="tblwrap" id="itemsWrap"><table class="list"><thead><tr><th><input type="checkbox" data-iselall ${S.itemSel.size && S.itemSel.size === c.items.length ? 'checked' : ''} aria-label="Select all items" title="Select all"></th><th class="r">Order</th><th>Name</th><th>Category</th><th>Type</th><th class="r">Out of</th><th class="r">Graded · avg</th><th>Brightspace</th><th></th></tr></thead><tbody>${itemsRows}</tbody></table></div>` : '<div class="drop">No grade items yet. Add one, or import a Brightspace CSV.</div>'}
@@ -2182,6 +2182,7 @@ $('#v-setup').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const c = cls(); const a = b.dataset.act; const tr = b.closest('tr');
   if (a === 'add') itemDialog(null);
+  else if (a === 'addfx') formulaDialog(null);
   else if (a === 'edit') itemDialog(tr.dataset.id);
   else if (a === 'up' || a === 'down') moveItemBy(c, tr.dataset.id, a === 'up' ? (e.shiftKey ? -1e6 : -1) : (e.shiftKey ? 1e6 : 1), a);
   else if (a === 'byname') assignByNameDialog(c);
@@ -2349,6 +2350,7 @@ $('#v-setup').addEventListener('click', e => {
 
 function itemDialog(id) {
   const c = cls(); const it = id ? itemById(c, id) : null;
+  if (isCalc(it)) return formulaDialog(id);
   const hasGrades = it && c.students.some(s => getG(c, s.id, it.id) !== '');
   const cats = [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat)])];
   const hasRetests = it && c.items.some(x => x.retestOf === it.id);
@@ -2406,6 +2408,83 @@ function itemDialog(id) {
       });
       const ul = $('#f-unlink', d); if (ul) ul.onclick = () => { it.bsHeader = null; it.bsName = null; save(); d.close(); toast(`${it.name} unlinked; exports will use its own name`); renderView(); };
       $('#f-name', d).focus();
+    }});
+}
+
+/* ---- formula column dialog ---- */
+function formulaDialog(id) {
+  const c = cls(); const it = id ? itemById(c, id) : null;
+  const cats = [...new Set([...c.grading.cats.map(k => k.name), ...c.items.map(i => i.cat)])];
+  const others = c.items.filter(x => x !== it), catsUsed = [...new Set(c.items.filter(x => x.type === 'num' && !isCalc(x)).map(x => x.cat))];
+  const act = c.students.filter(s => !s.dropped).sort(cmpName);
+  const body = `
+   <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(it ? it.name : '')}" placeholder="e.g. Best Exam 1, Lab total, Exam average"></label>
+   <div class="two">
+    <label class="field"><span>Category</span><input type="text" id="f-cat" list="catList" value="${esc(it ? it.cat : '')}" placeholder="automatic"><datalist id="catList">${cats.map(k => `<option value="${esc(k)}">`).join('')}</datalist></label>
+    <label class="field"><span>Out of</span><input type="number" id="f-max" min="0.01" step="any" value="${esc(it ? (it.type === 'num' ? it.max : '') : 100)}" placeholder="blank = text result"></label>
+   </div>
+   <label class="field"><span>Formula</span><textarea id="f-fx" spellcheck="false" style="min-height:70px;font:13px ui-monospace,Menlo,Consolas,monospace" placeholder="e.g. max([Exam 1], [Exam 1 Retest])">${esc(it ? it.formula : '')}</textarea></label>
+   <div class="row" style="margin:-4px 0 8px;flex-wrap:wrap;gap:6px">
+     <select id="f-ins" aria-label="Insert an item or category"><option value="">Insert item or category…</option><optgroup label="Items">${others.map(x => `<option value="${esc('[' + x.name + ']')}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Categories (every item in it)">${catsUsed.map(k => `<option value="${esc('[' + k + ']')}">${esc(k)}</option>`).join('')}</optgroup></select>
+     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'if('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
+   </div>
+   <div id="f-chk" class="note" style="margin:0 0 8px"></div>
+   <div id="f-prev"></div>
+   <label class="row" style="margin:8px 0 2px"><input type="checkbox" id="f-counts" ${it?.counts ? 'checked' : ''}> Count toward the course grade, in its category, in place of the items it uses</label>
+   <div id="f-uses" class="dim" style="font-size:12px;margin:0 0 6px 24px"></div>
+   <label class="row" style="margin:4px 0"><input type="checkbox" id="f-exp" ${it?.export ? 'checked' : ''}> Include in the Brightspace export</label>
+   <details style="margin-top:8px"><summary class="muted">How formulas work</summary><div class="help" style="font-size:13px">
+     <p>Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
+     <table class="keys">${FX_HELP.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
+     <p>Scores are in points. Blank and EX are skipped by sum, avg, min, max and count; any other math with a blank gives a blank, so use <code>ifblank([Exam 1], 0)</code> to treat a blank as 0. Retests aren't applied automatically: <code>max([Exam 1], [Exam 1 Retest])</code>.</p>
+     <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> (leave Out of blank for text).</p></div></details>`;
+  const draft = d => {
+    const max = $('#f-max', d).value.trim(), name = $('#f-name', d).value.trim() || 'New formula';
+    const tmp = {...(it || {id: '__fx', retestOf: null}), name, formula: $('#f-fx', d).value, type: max ? 'num' : 'text', max: max ? +max : null, counts: $('#f-counts', d).checked};
+    const cc = {...c, items: [...others, tmp]}; return {cc, tmp, st: fstate(cc)};
+  };
+  const check = d => {
+    const {cc, tmp, st} = draft(d), F = st.f.get(tmp.id), num = tmp.type === 'num';
+    const vals = act.map(s => [s, getG(cc, s.id, tmp.id)]), err = F.err;
+    const usesNames = [...F.refs].map(r => itemById(c, r)?.name).filter(Boolean);
+    $('#f-counts', d).disabled = !num; $('#f-exp', d).disabled = !num;
+    if (!num) { $('#f-counts', d).checked = false; $('#f-exp', d).checked = false; }
+    $('#f-uses', d).textContent = !num ? 'Only a points result (with Out of) can count or be exported.' : usesNames.length ? `${$('#f-counts', d).checked ? 'Left out of the grade (counted through this column)' : 'Uses'}: ${usesNames.slice(0, 8).join(', ')}${usesNames.length > 8 ? ` +${usesNames.length - 8} more` : ''}` : '';
+    const box = $('#f-chk', d);
+    if (!tmp.formula.trim()) { box.className = 'note'; box.textContent = 'Type a formula, or insert an item and a function below.'; $('#f-prev', d).innerHTML = ''; return false; }
+    if (err) { box.className = 'note bad'; box.textContent = err; $('#f-prev', d).innerHTML = ''; return false; }
+    const got = vals.filter(([, v]) => v !== ''), nums = got.map(([, v]) => +v).filter(v => isFinite(v));
+    box.className = 'note ok'; box.innerHTML = `✓ ${plural(got.length, 'student')} of ${act.length} get a value${num && nums.length ? ` · average ${esc(String(Math.round(nums.reduce((a, b) => a + b, 0) / nums.length * 100) / 100))} / ${esc(tmp.max)}` : ''}${num && nums.some(v => v > tmp.max) ? ' · <span class="warn">some are above Out of</span>' : ''}`;
+    $('#f-prev', d).innerHTML = `<div class="tblwrap" style="max-height:170px"><table class="list"><tbody>${vals.slice(0, 40).map(([s, v]) => `<tr><td>${fullName(s)}</td><td class="r ${num && v !== '' ? gradeCls(c, +v / tmp.max * 100) : ''}">${v === '' ? '<span class="dim">blank</span>' : esc(v)}</td></tr>`).join('')}</tbody></table></div>`;
+    return true;
+  };
+  return openDialog({title: it ? 'Edit formula column' : 'Add formula column', wide: 720, body,
+    buttons: [
+      ...(it ? [{label: 'Delete column', danger: true, left: true, onClick: () => { deleteItem(it.id); }}] : []),
+      {label: 'Cancel'},
+      {label: it ? 'Save' : 'Add', primary: true, onClick: d => {
+        const name = $('#f-name', d).value.trim(); if (!name) { toast('Give the column a name', {warn: true}); return false; }
+        if (others.some(x => normN(x.name) === normN(name))) { toast(`There's already an item named “${name}”`, {warn: true}); return false; }
+        if (!check(d)) { toast('Fix the formula first', {warn: true}); return false; }
+        const maxIn = $('#f-max', d).value.trim(); if (maxIn && !(+maxIn > 0)) { toast('“Out of” must be more than 0, or blank for a text result', {warn: true}); return false; }
+        const {st, tmp} = draft(d), refs = [...st.f.get(tmp.id).refs].map(r => itemById(c, r)).filter(Boolean);
+        const counts = !!maxIn && $('#f-counts', d).checked;
+        let cat = $('#f-cat', d).value.trim() || (counts && refs[0] ? refs[0].cat : autoCat(name));
+        const fields = {name, cat, type: maxIn ? 'num' : 'text', max: maxIn ? +maxIn : null, formula: $('#f-fx', d).value.trim(), counts, export: !!maxIn && $('#f-exp', d).checked, retestOf: null};
+        if (it) { if (it.name !== name) renameRefs(c, it.name, name); Object.assign(it, fields); toast(`Saved ${name}`); }
+        else { c.items.push({id: uid(), ...fields, bsHeader: null, bsName: null, exportedAt: null, created: Date.now()}); toast(`Added ${name}`); }
+        syncCats(c);
+        if (counts && !(+c.grading.cats.find(k => k.name === cat)?.weight) && weighted(c).length) toast(`${name} counts in ${cat}, which has no weight yet. Set it in Course grade above.`, {warn: true});
+        courseChanged(); renderView();
+      }}],
+    onOpen: d => {
+      const fx = $('#f-fx', d), run = () => check(d);
+      const ins = t => { const a = fx.selectionStart ?? fx.value.length, b = fx.selectionEnd ?? a; fx.value = fx.value.slice(0, a) + t + fx.value.slice(b); const p = a + t.length - (t.endsWith('()') ? 1 : 0); fx.focus(); fx.setSelectionRange(p, p); run(); };
+      $('#f-ins', d).addEventListener('change', e => { if (e.target.value) ins(e.target.value); e.target.value = ''; });
+      d.addEventListener('click', e => { const b = e.target.closest('[data-fxi]'); if (b) ins(b.dataset.fxi + ')'); });
+      for (const s of ['#f-fx', '#f-max', '#f-name']) $(s, d).addEventListener('input', run);
+      $('#f-counts', d).addEventListener('change', run);
+      run(); (it ? fx : $('#f-name', d)).focus();
     }});
 }
 
@@ -3804,6 +3883,7 @@ function helpDialog() {
     <li><b>Email students</b> in Send emails: pick who's missing an item, scored low, or is at risk, choose a template, and open drafts in your mail app. Nothing is sent automatically.</li>
     <li><b>Export for Brightspace</b> (<b>${CMD}B</b> from any tab): pick the items (changed ones are pre-checked) and import the CSV in Brightspace's Grades → Import.</li></ul>
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
+   <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
 }
