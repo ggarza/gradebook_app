@@ -29,6 +29,12 @@ input[type=number].sm{width:72px;padding:5px 8px}
 .btn:hover{background:#2c3445}
 .btn.primary{background:var(--accent2);border-color:var(--accent2);color:#fff;font-weight:600}
 .btn.primary:hover{background:var(--accent)}
+.btn.caution{background:var(--amber);border-color:var(--amber);color:#1a1405;font-weight:700}
+/* caution frame: exporting 0s is the exception. Drawn over everything, never blocks clicks or shifts the layout. */
+body.caution::after{content:'';position:fixed;inset:0;border:5px solid var(--amber);pointer-events:none;z-index:60}
+dialog.caution{border:5px solid var(--amber);box-shadow:0 0 0 4px rgba(240,180,41,.15),0 20px 60px rgba(0,0,0,.6)}
+.cautionbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 0;padding:10px 12px;border:2px solid var(--amber);border-left-width:8px;border-radius:10px;background:#3a2e0c;color:#ffd76e}
+.cautionbar b{color:#ffd76e}
 .btn.danger{color:#ffb8b8;border-color:#5c2b2b;background:#2a1717}
 .btn.danger:hover{background:#3a1d1d}
 .btn.ghost{background:transparent}
@@ -1272,6 +1278,7 @@ function setView(v) {
 }
 function renderView() {
   ({grades: renderGrades, course: renderCourse, stats: renderStats, setup: renderSetup, emails: renderEmails, bs: renderBS, data: renderData})[S.view]();
+  renderCaution();
 }
 function renderAll() { renderClassSel(); setSaveState(); renderBanner(); renderView(); }
 /* Shown at the top of Help and on the empty start screen. */
@@ -4019,6 +4026,7 @@ function renderExportCard(c, inDialog = false) {
   const hiddenSel = sel.filter(it => !list.includes(it)).length;
   const anyNew = sel.some(it => !it.bsHeader);
   const anyEx = sel.some(it => c.students.some(s => getG(c, s.id, it.id) === 'EX'));
+  const n0 = exp0Count(c, sel), ex0 = !!cui().exp0, zeros = ex0 && n0 > 0;
   const noId = c.students.filter(s => (S.expDropped || !s.dropped) && !s.username);
   const nDropped = c.students.filter(s => s.dropped).length;
   const filtered = X.q || X.cats.length || X.status !== 'all';
@@ -4036,29 +4044,44 @@ function renderExportCard(c, inDialog = false) {
     ${nDropped ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="expDropped" ${S.expDropped ? 'checked' : ''}> Include ${plural(nDropped, 'dropped student')}</label>` : ''}
     ${noId.length ? `<div class="note warn">${noId.length} student${noId.length === 1 ? ' has' : 's have'} no Username and will be left out (add it with Edit in Set up class): ${noId.map(s => esc(plainName(s))).join(', ')}.</div>` : ''}
     ${anyNew ? `<div class="note">Some checked items aren't in Brightspace yet. When importing, check <b>Create new grade item when an unrecognized item is referenced</b>. New items are visible to students right away (<a href="https://www.torontomu.ca/courses/instructors/tutorials/grades/grades-export-import/" target="_blank" rel="noopener">details</a>).</div>` : ''}
+    ${n0 ? `<label class="row" style="margin-top:10px" title="Off (usual): the ✗ marks export as blank, so Brightspace keeps whatever it has in those cells. On: they're written as 0, so Brightspace shows who attempted without credit. Remembered for this class."><input type="checkbox" id="expZero" ${ex0 ? 'checked' : ''}> Export no credit (✗) as 0 <span class="muted">(${plural(n0, '✗ mark')} in the checked items${ex0 ? '' : ', left out: exported as blank'})</span></label>` : ''}
+    ${zeros ? `<div class="cautionbar" role="alert">⚠ <b>Exporting zeros</b><span>${plural(n0, '✗ mark')} will be written as 0 in Brightspace, replacing what's in those cells.</span><div class="grow"></div><button class="btn small" data-exs="no0">Leave them out</button></div>` : ''}
     ${anyEx ? `<div class="note">Excused (EX) scores export as blank, so Brightspace leaves those cells as they are. Exempt them in Brightspace if needed.</div>` : ''}
     <div class="note">Brightspace ignores blank cells on import, so a grade can't be erased by exporting a blank. Clear it in Brightspace itself.</div>
-    <div class="expbar"><div class="row">${bsLinkHTML(c)}${c.bsImportUrl ? '<button class="btn small ghost" data-exs="setbs" title="Change the Brightspace link">Change link</button>' : ''}<div class="grow"></div><label class="ctl" title="Opens the class's Brightspace import page in a new tab right after the file downloads"><input type="checkbox" id="expOpenBs" ${DB.ui.openBsAfter ? 'checked' : ''}> Open Brightspace import after downloading</label><button class="btn primary" data-exs="go" ${sel.length ? '' : 'disabled'}>Download CSV (${plural(sel.length, 'item')})</button></div>${c.bsImportUrl ? `<p class="dim" style="font-size:12px;margin:6px 0 0">${esc(BG_TIP)}</p>` : ''}</div></div>`;
+    <div class="expbar"><div class="row">${bsLinkHTML(c)}${c.bsImportUrl ? '<button class="btn small ghost" data-exs="setbs" title="Change the Brightspace link">Change link</button>' : ''}<div class="grow"></div><label class="ctl" title="Opens the class's Brightspace import page in a new tab right after the file downloads"><input type="checkbox" id="expOpenBs" ${DB.ui.openBsAfter ? 'checked' : ''}> Open Brightspace import after downloading</label><button class="btn ${zeros ? 'caution' : 'primary'}" data-exs="go" ${sel.length ? '' : 'disabled'}>${zeros ? '⚠ ' : ''}Download CSV${zeros ? ' with zeros' : ''} (${plural(sel.length, 'item')})</button></div>${c.bsImportUrl ? `<p class="dim" style="font-size:12px;margin:6px 0 0">${esc(BG_TIP)}</p>` : ''}</div></div>`;
 }
 /* Username, Email, the grades, End-of-Line Indicator. No OrgDefinedId column: a wrong one makes Brightspace reject the row
    as "Unrecognized user" even when the Username is right. Students without a Username are left out (the tab warns). */
-function buildExport(c, items, inclDropped) {
+/* ✗ marks (0) on credit items in the checked items, counted only when the export would write them (Export no credit as 0 on). */
+function exp0Count(c, sel) {
+  sel ||= expItems(c).filter(it => S.expSel && S.expSel.has(it.id));
+  return sel.filter(isPF).reduce((a, it) => a + c.students.filter(s => s.username && (S.expDropped || !s.dropped) && getG(c, s.id, it.id) === '0').length, 0);
+}
+/* Caution frame (as in the Attendance app): while an export would write 0s, the window (Export tab) or the ⌘B overlay gets an amber frame. */
+function renderCaution() {
+  const c = cls(), on = !!c && !!cui()?.exp0 && (S.view === 'bs' || !!expDlg) && exp0Count(c) > 0;
+  document.body.classList.toggle('caution', on && S.view === 'bs');
+  if (expDlg) expDlg.classList.toggle('caution', on);
+}
+/* no0: credit items' 0s (no credit) export as blank, so Brightspace leaves those cells alone. */
+function buildExport(c, items, inclDropped, no0 = false) {
   const stu = c.students.filter(s => (inclDropped || !s.dropped) && s.username);
   const useEmail = stu.some(s => s.email);
   const hdr = ['Username', ...(useEmail ? ['Email'] : []), ...items.map(exportHeader), 'End-of-Line Indicator'];
   const lines = [csvLine(hdr)];
-  for (const s of stu) lines.push(csvLine([s.username, ...(useEmail ? [s.email || ''] : []), ...items.map(it => { const v = getG(c, s.id, it.id); return v === 'EX' ? '' : v; }), '#']));
+  for (const s of stu) lines.push(csvLine([s.username, ...(useEmail ? [s.email || ''] : []), ...items.map(it => { const v = getG(c, s.id, it.id); return v === 'EX' || (no0 && isPF(it) && v === '0') ? '' : v; }), '#']));
   return {text: lines.join('\r\n') + '\r\n', n: stu.length};
 }
 function doExport() {
   const c = cls(); const items = expItems(c).filter(it => S.expSel.has(it.id));
   const heads = items.map(exportHeader); const dup = heads.find((h, i) => heads.indexOf(h) !== i);
   if (dup) { toast(`Two checked items would both export as “${dup}”. Rename one in Set up class.`, {warn: true}); return; }
-  const {text, n} = buildExport(c, items, S.expDropped);
+  const zeros = cui().exp0 ? exp0Count(c, items) : 0;
+  const {text, n} = buildExport(c, items, S.expDropped, !cui().exp0);
   download(safeName(`${c.name} for Brightspace ${today()}.csv`), text);
   const now = Date.now(); for (const it of items) { it.exportedAt = now; if (isCalc(it)) it.expSnap = Object.fromEntries(c.students.map(s => [s.id, getG(c, s.id, it.id)]).filter(([, v]) => v !== '')); }
   S.expSel = new Set(); save(); refreshExport();
-  const msg = `Downloaded ${plural(items.length, 'item')} for ${n} students. Import it in Brightspace: Grades → Import.`;
+  const msg = `Downloaded ${plural(items.length, 'item')} for ${n} students${zeros ? `, with ${plural(zeros, 'zero')} (✗ as 0)` : ''}. Import it in Brightspace: Grades → Import.`;
   if (DB.ui.openBsAfter) {   // still inside the click, so the browser allows the new tab
     if (c.bsImportUrl) { window.open(c.bsImportUrl, '_blank', 'noopener'); toast(`${msg} Opened Brightspace import in a new tab.`); return; }
     toast(msg); bsLinkDialog(c, true); return;
@@ -4083,6 +4106,7 @@ function expClick(e) {
   else if (a === 'clearf') { const X = expState(inDlg); X.q = ''; X.cats = []; X.status = 'all'; save(); }
   else if (a === 'go') { doExport(); return true; }
   else if (a === 'setbs') { bsLinkDialog(c, !c.bsImportUrl); return true; }
+  else if (a === 'no0') { cui().exp0 = false; save(); toast('Zeros left out: ✗ marks export as blank'); }
   else return false;
   refreshExport(); return true;
 }
@@ -4090,6 +4114,7 @@ function expChange(e) {
   const t = e.target;
   if (t.dataset.exp != null) { t.checked ? S.expSel.add(t.dataset.exp) : S.expSel.delete(t.dataset.exp); }
   else if (t.id === 'expDropped') S.expDropped = t.checked;
+  else if (t.id === 'expZero') { cui().exp0 = t.checked; save(); }
   else if (t.id === 'expOpenBs') { DB.ui.openBsAfter = t.checked; save(); if (t.checked && !cls()?.bsImportUrl) bsLinkDialog(cls(), false); }
   else if (t.id === 'expStatus') { expState(!!t.closest('dialog')).status = t.value; save(); }
   else return false;
@@ -4103,11 +4128,12 @@ function expInput(e) {
   return true;
 }
 let expDlg = null;
-function refreshExport() { if (S.view === 'bs') renderBS(); if (expDlg) paintExpDlg(); }
+function refreshExport() { if (S.view === 'bs') renderBS(); if (expDlg) paintExpDlg(); renderCaution(); }
 function paintExpDlg() {
   const c = cls(), b = $('.dlg-b', expDlg); const st = b.querySelector('.tblwrap')?.scrollTop || 0;
   b.innerHTML = c && c.items.length ? renderExportCard(c, true) : '<p class="muted">This class has no grade items yet.</p>';
   const tw = b.querySelector('.tblwrap'); if (tw) tw.scrollTop = st;
+  renderCaution();
 }
 function exportDialog() {
   const c = cls(); if (!c) { toast('Create or import a class first', {warn: true}); return; }
@@ -4124,7 +4150,7 @@ function exportDialog() {
       d.addEventListener('keydown', e => { if (e.key === '/' && !e.target.matches('input,textarea,select')) { e.preventDefault(); const q = $('#expQ', d); if (q) { q.focus(); q.select(); } } });
       const q = $('#expQ', d); if (q) q.focus();
     },
-    onClose: () => { expDlg = null; if (S.view === 'bs') renderBS(); }});
+    onClose: () => { expDlg = null; if (S.view === 'bs') renderBS(); renderCaution(); }});
 }
 $('#v-bs').addEventListener('click', e => {
   if (expClick(e)) return;
