@@ -2558,7 +2558,7 @@ function formulaDialog(id) {
    <label class="field"><span>Formula</span><textarea id="f-fx" spellcheck="false" style="min-height:70px;font:13px ui-monospace,Menlo,Consolas,monospace" placeholder="e.g. max([Exam 1], [Exam 1 Retest])">${esc(it ? it.formula : '')}</textarea></label>
    <div class="row" style="margin:-4px 0 8px;flex-wrap:wrap;gap:6px">
      <select id="f-ins" aria-label="Insert an item or category"><option value="">Insert item or category…</option><optgroup label="Items">${others.map(x => `<option value="${esc('[' + x.name + ']')}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Categories (every item in it)">${catsUsed.map(k => `<option value="${esc('[' + k + ']')}">${esc(k)}</option>`).join('')}</optgroup><optgroup label="Course"><option value="[${COURSE_REF}]">${COURSE_REF} (%)</option></optgroup></select>
-     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'ifnot(', 'if(', 'letter('].map(f => `<button type="button" data-fxi="${f}">${f})</button>`).join('')}</span>
+     <span class="phs" style="margin:0">${['sum(', 'avg(', 'max(', 'min(', 'count(', 'droplowest(', 'pct(', 'round(', 'ifblank(', 'ifnot(', 'if(', 'letter('].map(f => { const h = FX_HELP.find(([sig]) => sig.startsWith(f)); return `<button type="button" data-fxi="${f}"${h ? ` title="${esc(h[0] + ': ' + h[1])}"` : ''}>${f})</button>`; }).join('')}</span>
    </div>
    <div id="f-chk" class="note" style="margin:0 0 8px"></div>
    <div id="f-prev"></div>
@@ -2657,7 +2657,7 @@ function fxAutocomplete(fx, items, cats, onPick) {
   };
   const hide = () => { box.hidden = true; list = []; };
   const paint = () => {
-    box.innerHTML = `<div class="fxl">${list.map((o, i) => `<div class="fxo${i === sel ? ' on' : ''}" data-i="${i}">${o.fn ? `<b><i>ƒ</i> ${esc(o.sig)}</b>` : `<b>[${esc(o.name)}]</b>`}<span title="${esc(o.d)}">${esc(o.d)}</span></div>`).join('')}</div><div class="fxk">↑↓ choose · Enter or Tab insert · Esc close</div>`;
+    box.innerHTML = `<div class="fxl">${list.map((o, i) => `<div class="fxo${i === sel ? ' on' : ''}" data-i="${i}"${o.fn ? ` title="${esc(o.sig + ': ' + o.d)}"` : ''}>${o.fn ? `<b><i>ƒ</i> ${esc(o.sig)}</b>` : `<b>[${esc(o.name)}]</b>`}<span title="${esc(o.d)}">${esc(o.d)}</span></div>`).join('')}</div><div class="fxk">↑↓ choose · Enter or Tab insert · Esc close</div>`;
     box.querySelector('.fxo.on')?.scrollIntoView({block: 'nearest'});
   };
   const update = () => {
