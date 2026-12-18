@@ -297,6 +297,7 @@ details summary{cursor:pointer}
 <main>
   <section id="v-grades" class="view">
     <div id="gradesEmpty" class="empty" hidden></div>
+    <div id="protectBar" class="cautionbar" role="alert" style="margin:0 0 10px" hidden>⚠ <b>Protect credit is off</b><span>✓ marks can be changed or cleared without asking, including ones already in Brightspace.</span><div class="grow"></div><button class="btn small" id="protectOn">Turn it back on</button></div>
     <div class="filters" id="filters">
       <div class="search"><input id="stuQ" type="search" placeholder="Find student" title="Show only students whose name, username, email or ID contains these words (/)" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
       <div class="search"><input id="itemQ" type="search" placeholder="Find items" title="Find items by name or category. Separate several with commas, e.g. quiz, exam 2" autocomplete="off" spellcheck="false"><kbd>\</kbd></div>
@@ -1769,7 +1770,7 @@ function renderLtChips(c) {
   box.innerHTML = `<span class="seg" title="Show the worksheets, the exams, or both (learning-target items only)">${[['', 'Both'], ['worksheet', 'Worksheet'], ['exam', 'Exam']].map(([v, l]) => `<button type="button" data-ltpart="${v}" class="${S.part === v ? 'on' : ''}">${l}</button>`).join('')}</span>
     <button class="chip ${S.lts.size ? '' : 'on'}" data-ltc="" title="Show every learning target (and the other items)">All targets</button>
     ${groups.map(g => `<button class="chip grp ${allOn(g) ? 'on' : ''}" data-ltgrp="${esc(g)}" title="Show only the ${esc(g || 'ungrouped')} targets (click again to remove them)">${esc(g || 'No group')}</button>${inG(g).map(t => `<button class="chip ${S.lts.has(ltKey(t.code)) ? 'on' : ''}" data-ltc="${esc(ltKey(t.code))}" title="${esc(ltTitle(t))}: ${esc(t.items.map(it => it.name).join(', '))}. Click more targets to add them.">${esc(t.code)}</button>`).join('')}`).join('')}
-    <label class="ctl" title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect" ${c.grading.lt.protect !== false ? 'checked' : ''}> Protect credit</label>`;
+    <label class="ctl" title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect" ${c.grading.lt.protect !== false ? 'checked' : ''}> ${c.grading.lt.protect === false ? '<span class="warn">⚠ Protect credit (off)</span>' : 'Protect credit'}</label>`;
 }
 $('#ltChips').addEventListener('click', e => {
   const c = cls(); const b = e.target.closest('[data-ltc],[data-ltgrp],[data-ltpart]'); if (!b || !c) return;
@@ -1779,7 +1780,9 @@ $('#ltChips').addEventListener('click', e => {
   else { const k = b.dataset.ltc; if (S.lts.has(k)) S.lts.delete(k); else S.lts.add(k); }
   renderFilterUI(); renderGrid();
 });
-$('#ltChips').addEventListener('change', e => { if (e.target.id !== 'ltProtect') return; const c = cls(); c.grading.lt.protect = e.target.checked; save(); focusGrid(); });
+function setProtect(on) { const c = cls(); if (!c) return; c.grading.lt.protect = on; save(); renderLtChips(c); renderCaution(); focusGrid(); if (on) toast('Protect credit is on again'); }
+$('#ltChips').addEventListener('change', e => { if (e.target.id === 'ltProtect') setProtect(e.target.checked); });
+$('#protectOn').addEventListener('click', () => setProtect(true));
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
@@ -4058,9 +4061,12 @@ function exp0Count(c, sel) {
   return sel.filter(isPF).reduce((a, it) => a + c.students.filter(s => s.username && (S.expDropped || !s.dropped) && getG(c, s.id, it.id) === '0').length, 0);
 }
 /* Caution frame (as in the Attendance app): while an export would write 0s, the window (Export tab) or the ⌘B overlay gets an amber frame. */
+/* Also on Enter grades while Protect credit is off in a class with credit items: a mode turned on deliberately, so the frame is the reminder. */
 function renderCaution() {
   const c = cls(), on = !!c && !!cui()?.exp0 && (S.view === 'bs' || !!expDlg) && exp0Count(c) > 0;
-  document.body.classList.toggle('caution', on && S.view === 'bs');
+  const pOff = !!c && S.view === 'grades' && c.grading.lt.protect === false && c.items.some(isPF);
+  $('#protectBar').hidden = !pOff;
+  document.body.classList.toggle('caution', (on && S.view === 'bs') || pOff);
   if (expDlg) expDlg.classList.toggle('caution', on);
 }
 /* no0: credit items' 0s (no credit) export as blank, so Brightspace leaves those cells alone. */
