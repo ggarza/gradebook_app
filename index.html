@@ -56,6 +56,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .search kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel3);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
 .chip{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text)}
 .chip.on{background:rgba(91,157,255,.18);border-color:var(--accent);color:var(--text)}
@@ -292,11 +293,12 @@ details summary{cursor:pointer}
       <div class="search"><input id="stuQ" type="search" placeholder="Find student" title="Show only students whose name, username, email or ID contains these words (/)" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
       <div class="search"><input id="itemQ" type="search" placeholder="Find items" title="Find items by name or category. Separate several with commas, e.g. quiz, exam 2" autocomplete="off" spellcheck="false"><kbd>\</kbd></div>
       <div class="chips" id="catChips"></div>
+      <div class="chips" id="ltChips" hidden></div>
       <span style="position:relative"><button class="btn small" id="missBtn" aria-haspopup="true" title="List only the students who still need a grade: those with a blank in the items you check (or anything missing). Handy for chasing late work.">Only missing ▾</button><div class="colsmenu" id="missMenu" hidden></div></span>
       <label class="ctl" id="droppedCtl" title="Also list students marked dropped (dimmed). Their grades are kept; they're left out of exports and class statistics."><input type="checkbox" id="showDropped"> Show dropped</label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
       <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
-      <button class="btn small ghost" id="clearF" title="Clear both searches, the category chips, Only missing and Show dropped. Hidden columns stay hidden (use Columns ▾).">Clear filters</button>
+      <button class="btn small ghost" id="clearF" title="Clear both searches, the category and learning-target chips, Worksheet / Exam, Only missing and Show dropped. Hidden columns stay hidden (use Columns ▾).">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
     </div>
     <div class="gridwrap" id="gridwrap" tabindex="0"><table id="grid" class="grid"></table></div>
@@ -1036,6 +1038,19 @@ function courseTxt(c, r) {
   if (r.lt) return r.lt.letter ? `${r.letter} so far (${ltCountsTxt(c, r)})` : '—';
   return r.pct == null ? '—' : `${fmtPct(r.pct)} ${r.letter}`;
 }
+/* Clear the target chips or part toggle if they'd hide this item. */
+function ltReveal(it) {
+  if (S.lts.size && !(isPF(it) && it.lt && S.lts.has(ltKey(it.lt)))) S.lts.clear();
+  if (S.part && isPF(it) && it.lt && it.part !== S.part) S.part = '';
+}
+/* Protect credit (on by default): taking away a ✓ that wasn't entered since the app was opened asks first. Calls go() if it may go ahead. */
+function creditGuard(c, sid, it, v, go) {
+  const old = getG(c, sid, it.id), k = sid + '|' + it.id;
+  if (!isPF(it) || old !== '1' || v === '1' || c.grading.lt.protect === false || (S.orig.has(k) && S.orig.get(k) !== '1')) return go();
+  const s = stuById(c, sid);
+  confirmDlg('Remove credit?', `<b>${esc(plainName(s))}</b> has credit (✓) on <b>${esc(it.name)}</b>. Change it to ${v === '0' ? '✗ no credit' : v === '' ? 'blank' : esc(v)}?<p class="dim" style="font-size:12.5px">Protect credit is on (Enter grades, learning-target row).</p>`, 'Change it', true)
+    .then(ok => { if (ok) go(); else { refreshCell(sid, it.id); focusGrid(); } });
+}
 const ltPartLabel = it => LT_PARTS[it.part] || it.name;
 const ltTitle = t => t.code + (t.name ? ' ' + t.name : '');
 function computeCourse(c) {
@@ -1052,14 +1067,14 @@ function computeCourse(c) {
 }
 
 /* ================= Session state (per class, remembered) ================= */
-const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), missing: '', showDropped: false, sort: [], sortStale: false,
+const S = {view: 'grades', stuQ: '', itemQ: '', cats: new Set(), lts: new Set(), part: '', missing: '', showDropped: false, sort: [], sortStale: false,
   act: {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(), vis: {stu: [], items: []}, CG: null,
   imp: null, expSel: null, expDropped: false, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null,
   moveDone: true, splitIid: null, splitFin: new Set(), firstDone: null, pendingReorder: false};
 function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
-  u.sort ||= []; u.cats ||= []; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
+  u.sort ||= []; u.cats ||= []; u.lts ||= []; u.part ||= ''; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.cols ||= {cats: [], missing: false}; u.hide ||= [];
   delete u.review;   // the old Review class tab
@@ -1069,14 +1084,14 @@ function cui() {
 }
 function loadUI() {
   const u = cui();
-  Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), missing: u ? [...u.missing] : [], showDropped: u ? u.showDropped : false,
+  Object.assign(S, {stuQ: '', itemQ: u ? u.itemQ : '', cats: new Set(u ? u.cats : []), lts: new Set(u ? u.lts : []), part: u ? u.part : '', missing: u ? [...u.missing] : [], showDropped: u ? u.showDropped : false,
     sort: u ? clone(u.sort) : [], sortStale: false, act: u && u.act ? {...u.act} : {sid: null, iid: null}, editing: null, undo: [], redo: [], orig: new Map(),
     expSel: null, emSel: null, emQ: '', emLast: null, cgQ: '', itemSel: new Set(), itemSelLast: null});
   $('#stuQ').value = ''; $('#itemQ').value = S.itemQ;
 }
 function saveUI() {
   const u = cui(); if (!u) return;
-  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], missing: [...S.missing], showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}});
+  Object.assign(u, {sort: clone(S.sort), cats: [...S.cats], lts: [...S.lts], part: S.part, missing: [...S.missing], showDropped: S.showDropped, itemQ: S.itemQ, act: {...S.act}});
   DB.ui.view = S.view; save();
 }
 
@@ -1283,6 +1298,9 @@ function computeVis() {
   S.CG = computeCourse(c);
   const hid = hiddenIds(c); let items = c.items.filter(it => !hid.has(it.id));
   if (S.cats.size) items = items.filter(it => S.cats.has(it.cat));
+  // learning-target chips show only those targets' parts; the part toggle applies to target items only
+  if (S.lts.size) items = items.filter(it => isPF(it) && it.lt && S.lts.has(ltKey(it.lt)));
+  if (S.part) items = items.filter(it => !isPF(it) || !it.lt || it.part === S.part);
   const toks = S.itemQ.split(',').map(t => fold(t)).filter(Boolean);
   if (toks.length) items = items.filter(it => { const n = fold(it.name + ' ' + it.cat); return toks.some(t => t.split(/\s+/).every(w => n.includes(w))); });
   let stu = c.students.filter(s => S.showDropped || !s.dropped);
@@ -1373,6 +1391,7 @@ function renderFilterUI() {
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
   $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${k ? esc(k) : NOCAT}" title="Show only ${k ? esc(k) + ' items (formula columns in ' + esc(k) + ' too)' : 'items without a category'}. Click more chips to add their categories.">${esc(catLabel(k))}</button>`).join('') : '';
+  renderLtChips(c);
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
@@ -1609,6 +1628,11 @@ function commitEdit(dr, dc, fromBlur = false, isTab = false) {
     v = n;
   } else v = v.trim();
   S.editing = null;
+  if (isPF(it) && getG(c, ed.sid, it.id) === '1' && v !== '1') {   // asks first when Protect credit is on
+    refreshCell(ed.sid, ed.iid); creditGuard(c, ed.sid, it, v, () => setGrade(ed.sid, ed.iid, v));
+    if (!fromBlur) { if (isTab) tabMove(dc); else move(dr, dc); focusGrid(); }
+    return true;
+  }
   const changed = setGrade(ed.sid, ed.iid, v);
   if (!changed) refreshCell(ed.sid, ed.iid);
   if (it.type === 'num' && isScore(v) && +v > +it.max) toast(`${v} is above the maximum of ${it.max} for ${it.name}. It's kept (counts as extra credit).`, {warn: true});
@@ -1726,6 +1750,27 @@ $('#catChips').addEventListener('click', e => {
   const raw = b.dataset.cat, k = raw === NOCAT ? '' : raw; if (raw === '') S.cats.clear(); else if (S.cats.has(k)) S.cats.delete(k); else S.cats.add(k);
   renderFilterUI(); renderGrid();
 });
+/* Learning targets row: Worksheet / Exam / Both, a chip per group (selects all its targets) and per target (several at once), and Protect credit. */
+function renderLtChips(c) {
+  const T = ltTargets(c), box = $('#ltChips'); box.hidden = !T.length;
+  for (const k of [...S.lts]) if (!T.some(t => ltKey(t.code) === k)) S.lts.delete(k);
+  if (!T.length) { S.part = ''; return; }
+  const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
+  const inG = g => T.filter(t => t.group === g), allOn = g => inG(g).every(t => S.lts.has(ltKey(t.code)));
+  box.innerHTML = `<span class="seg" title="Show the worksheets, the exams, or both (learning-target items only)">${[['', 'Both'], ['worksheet', 'Worksheet'], ['exam', 'Exam']].map(([v, l]) => `<button type="button" data-ltpart="${v}" class="${S.part === v ? 'on' : ''}">${l}</button>`).join('')}</span>
+    <button class="chip ${S.lts.size ? '' : 'on'}" data-ltc="" title="Show every learning target (and the other items)">All targets</button>
+    ${groups.map(g => `<button class="chip grp ${allOn(g) ? 'on' : ''}" data-ltgrp="${esc(g)}" title="Show only the ${esc(g || 'ungrouped')} targets (click again to remove them)">${esc(g || 'No group')}</button>${inG(g).map(t => `<button class="chip ${S.lts.has(ltKey(t.code)) ? 'on' : ''}" data-ltc="${esc(ltKey(t.code))}" title="${esc(ltTitle(t))}: ${esc(t.items.map(it => it.name).join(', '))}. Click more targets to add them.">${esc(t.code)}</button>`).join('')}`).join('')}
+    <label class="ctl" title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect" ${c.grading.lt.protect !== false ? 'checked' : ''}> Protect credit</label>`;
+}
+$('#ltChips').addEventListener('click', e => {
+  const c = cls(); const b = e.target.closest('[data-ltc],[data-ltgrp],[data-ltpart]'); if (!b || !c) return;
+  if (b.dataset.ltpart != null) S.part = b.dataset.ltpart;
+  else if (b.dataset.ltgrp != null) { const ks = ltTargets(c).filter(t => t.group === b.dataset.ltgrp).map(t => ltKey(t.code)); if (ks.every(k => S.lts.has(k))) ks.forEach(k => S.lts.delete(k)); else ks.forEach(k => S.lts.add(k)); }
+  else if (b.dataset.ltc === '') S.lts.clear();
+  else { const k = b.dataset.ltc; if (S.lts.has(k)) S.lts.delete(k); else S.lts.add(k); }
+  renderFilterUI(); renderGrid();
+});
+$('#ltChips').addEventListener('change', e => { if (e.target.id !== 'ltProtect') return; const c = cls(); c.grading.lt.protect = e.target.checked; save(); focusGrid(); });
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
 $('#colsBtn').addEventListener('click', e => { e.stopPropagation(); toggleColsMenu(); });
@@ -1799,7 +1844,7 @@ $('#missMenu').addEventListener('input', e => { if (e.target.id === 'missQ') fil
 $('#missMenu').addEventListener('click', e => { const b = e.target.closest('[data-miss]'); if (!b) return; e.stopPropagation(); S.missing = []; missChanged([]); });
 $('#missMenu').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleMissMenu(false); focusGrid(); } });
 
-$('#clearF').addEventListener('click', () => { S.cats.clear(); S.missing = []; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
+$('#clearF').addEventListener('click', () => { S.cats.clear(); S.lts.clear(); S.part = ''; S.missing = []; S.showDropped = false; clearSearch(); renderFilterUI(); renderGrid(); focusGrid(); });
 $('#resortBtn').addEventListener('click', resort);
 $('#statusbar').addEventListener('click', e => {
   const a = e.target.closest('[data-sb]')?.dataset.sb; if (!a) return;
@@ -1825,14 +1870,13 @@ function gridKey(e) {
   else if (k === 'PageDown') move(10, 0);
   else if (k === 'PageUp') move(-10, 0);
   else if (k === 'Enter' || k === 'F2') startEdit(null);
-  else if (k === 'Delete' || k === 'Backspace') { if (S.act.sid && it) setGrade(S.act.sid, it.id, ''); }
+  else if (k === 'Delete' || k === 'Backspace') { if (S.act.sid && it) { const sid = S.act.sid; creditGuard(c, sid, it, '', () => setGrade(sid, it.id, '')); } }
   else if (it && k.length === 1 && !ctl && !e.altKey) {
     // credit items: one key marks the cell and moves down, for marking a column quickly
     const pfk = isPF(it) && !isCalc(it) && S.act.sid ? (/^[1cy✓]$/i.test(k) ? '1' : /^[0x✗]$/i.test(k) ? '0' : k === ' ' ? 'cycle' : /^e$/i.test(k) ? 'EX' : null) : null;
     if (pfk) {
-      const cur = getG(c, S.act.sid, it.id);
-      setGrade(S.act.sid, it.id, pfk === 'cycle' ? (cur === '' ? '1' : cur === '1' ? '0' : '') : pfk);
-      if (pfk !== 'cycle') move(1, 0);
+      const sid = S.act.sid, cur = getG(c, sid, it.id), nv = pfk === 'cycle' ? (cur === '' ? '1' : cur === '1' ? '0' : '') : pfk;
+      creditGuard(c, sid, it, nv, () => { setGrade(sid, it.id, nv); if (pfk !== 'cycle' && S.act.sid === sid && S.act.iid === it.id) move(1, 0); });
     } else if (it.type === 'num') {
       if (/[0-9.eE]/.test(k)) startEdit(k);
       else if (k === 'n' || k === 'N') noteDialog(S.act.sid, it.id);
@@ -2025,7 +2069,7 @@ function assignCheckHTML(c, CG, u) {
 /* Open an item's column on Enter grades, clearing filters that would hide it. */
 function goToColumn(iid) {
   const c = cls(), it = itemById(c, iid); if (!it) return;
-  unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+  unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear(); ltReveal(it);
   if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
   S.act.iid = iid; setView('grades'); renderFilterUI(); renderGrid(); paintActive(); focusGrid();
 }
@@ -3611,7 +3655,8 @@ function planImport() {
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
     if (c) it = c.items.find(x => !isCalc(x) && x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base) && isPF(x) === !!col.pf) || c.items.find(x => !isCalc(x) && normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
-    return {col, include: col.n > 0, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null), newName: null, newCat: null};
+    // an empty Pass/Fail column is a learning-target part not given yet: bring it in so the target counts are right from the start
+    return {col, include: col.n > 0 || !!col.pf, mapTo: it ? it.id : 'new', max: col.max ?? (it && it.type === 'num' ? +it.max : null), newName: null, newCat: null};
   });
   I.dupCols = an.cols.filter(col => col.dup);
 }
@@ -3777,7 +3822,7 @@ function applyImport(quick = false) {
   // stay on the current tab; on Enter grades, jump to the imported item (clearing filters that would hide it)
   if (S.view === 'grades' && iidFor.size >= 1) {
     const iid = [...iidFor.values()][0], it = itemById(c, iid);
-    unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear();
+    unhide(iid); if (S.cats.size && !S.cats.has(it.cat)) S.cats.clear(); ltReveal(it);
     if (S.itemQ) { S.itemQ = ''; $('#itemQ').value = ''; }
     S.act.iid = iid; renderFilterUI(); renderGrid(); paintActive();
   }
