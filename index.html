@@ -3810,7 +3810,17 @@ function computeImportCells() {
       const appV = sid && it ? getG(c, sid, it.id) : '';
       if (appV === '') fills.push({ri, p, v});
       else if (asNum && isScore(appV) && isScore(v) ? +appV === +v : appV === v) same++;
-      else conflicts.push({key: ri + '|' + p.col.i, ri, p, sid, iid: it.id, app: appV, bs: v});
+      else {
+        // which side changed last: a value that came from Brightspace (or went there in an export) and wasn't edited here since
+        // means the file's value is the newer change (e.g. the GTA regraded), so the file is chosen; an edit made here since the
+        // last export is kept. Files that aren't Brightspace exports keep the app's value.
+        const mod = getMod(c, sid, it.id), here = mod > (it.exportedAt || 0);
+        // a ✓ is never taken away by default: an export that was downloaded but not uploaded yet leaves the old mark in Brightspace
+        const keep1 = asPF && appV === '1';
+        const def = p.col.bs && !here && !keep1 ? 'bs' : 'app';
+        const why = !p.col.bs ? '' : here ? `changed here ${fmtDate(mod)}, not exported yet` : keep1 ? `keeps the ✓: credit isn't taken away unless you choose to${mod ? ` (if the ${fmtDate(it.exportedAt)} export wasn't uploaded, Brightspace still has the old mark)` : ''}` : mod ? `exported ${fmtDate(it.exportedAt)}; changed in Brightspace since` : 'imported earlier; changed in Brightspace since';
+        conflicts.push({key: ri + '|' + p.col.i, ri, p, sid, iid: it.id, app: appV, bs: v, def, why, pf: asPF});
+      }
     });
   }
   return {fills, conflicts, bad, same};
@@ -3854,10 +3864,12 @@ function renderImportCard() {
   const nm = s => `${fullName(s)}${(s.last || s.first) && s.username ? ` <span class="dim">${esc(dispUser(s))}</span>` : ''}`;
   const nearRows = an.students.map((f, ri) => I.near[ri] ? `<tr><td><input type="checkbox" data-near="${ri}" ${I.near[ri].on ? 'checked' : ''}></td><td>${nm(f)}</td><td class="dim">in the file</td><td>↔</td><td><b>${fullName(stuById(c, I.near[ri].sid))}</b></td><td class="dim">in this class</td></tr>` : '').join('');
   const confRows = cells.conflicts.map(x => {
-    const ch = I.choice.get(x.key) || 'app'; const s = stuById(c, x.sid);
-    return `<tr><td>${nm(s)}</td><td>${esc(itemById(c, x.iid).name)}</td>
-     <td><label><input type="radio" name="cf-${esc(x.key)}" data-cf="${esc(x.key)}" value="app" ${ch === 'app' ? 'checked' : ''}> ${esc(x.app)}</label></td>
-     <td><label><input type="radio" name="cf-${esc(x.key)}" data-cf="${esc(x.key)}" value="bs" ${ch === 'bs' ? 'checked' : ''}> ${esc(x.bs)}</label></td></tr>`;
+    const ch = I.choice.get(x.key) || x.def; const s = stuById(c, x.sid), it = itemById(c, x.iid);
+    const show = v => x.pf ? `<span class="${v === '1' ? 'ok' : v === '0' ? 'bad' : ''}">${esc(markOf(it, v))}</span>` : esc(v);
+    return `<tr><td>${nm(s)}</td><td>${esc(it.name)}</td>
+     <td><label><input type="radio" name="cf-${esc(x.key)}" data-cf="${esc(x.key)}" value="app" ${ch === 'app' ? 'checked' : ''}> ${show(x.app)}</label></td>
+     <td><label><input type="radio" name="cf-${esc(x.key)}" data-cf="${esc(x.key)}" value="bs" ${ch === 'bs' ? 'checked' : ''}> ${show(x.bs)}</label></td>
+     <td class="dim" style="font-size:12.5px">${x.why ? esc(x.why) : ''}</td></tr>`;
   }).join('');
   const nNewItems = I.items.filter(p => p.include && p.mapTo === 'new').length;
   return `<div id="impCard">
@@ -3878,8 +3890,8 @@ function renderImportCard() {
    ${an.skipped.length || I.dupCols.length ? `<details style="margin-top:8px"><summary class="muted">${plural(an.skipped.length + I.dupCols.length, 'column')} not imported</summary><table class="list" style="margin-top:6px">${an.skipped.map(s => `<tr><td>${esc(s.h)}</td><td class="dim">${esc(s.why)}</td></tr>`).join('')}${I.dupCols.map(col => `<tr><td>${esc(col.header)}</td><td class="dim">duplicate column</td></tr>`).join('')}</table></details>` : ''}
    <h3>Grades</h3>
    <div>Fills <b>${cells.fills.length}</b> blank cell${cells.fills.length === 1 ? '' : 's'} · <b>${cells.same}</b> already match${cells.bad ? ` · <span class="warn">${cells.bad} value${cells.bad === 1 ? '' : 's'} that aren't scores skipped</span>` : ''}${nNewItems ? ` · adds <b>${nNewItems}</b> grade item${nNewItems === 1 ? '' : 's'}` : ''}. Blank cells in the file never erase a grade here.${an.kind === 'brightspace' ? '' : ' Imported grades are marked as not yet exported to Brightspace.'}</div>
-   ${cells.conflicts.length ? `<div class="note warn" style="margin-top:10px"><div class="row"><b>${cells.conflicts.length} grade${cells.conflicts.length === 1 ? ' differs' : 's differ'}</b> between this app and ${src}. Pick which to keep:<div class="grow"></div><button class="btn small" data-imp="allapp">Keep all app values</button><button class="btn small" data-imp="allbs">Use all values from ${src}</button></div></div>
-     <div class="tblwrap"><table class="list"><thead><tr><th>Student</th><th>Item</th><th>In this app</th><th>In ${src}</th></tr></thead><tbody>${confRows}</tbody></table></div>` : ''}
+   ${cells.conflicts.length ? `<div class="note warn" style="margin-top:10px"><div class="row"><b>${cells.conflicts.length} grade${cells.conflicts.length === 1 ? ' differs' : 's differ'}</b> between this app and ${src}. Each is set to the side that changed last (see why on the right); change any you disagree with:<div class="grow"></div><button class="btn small" data-imp="allapp">Keep all app values</button><button class="btn small" data-imp="allbs">Use all values from ${src}</button></div></div>
+     <div class="tblwrap"><table class="list"><thead><tr><th>Student</th><th>Item</th><th>In this app</th><th>In ${src}</th><th>Chosen because</th></tr></thead><tbody>${confRows}</tbody></table></div>` : ''}
   </div>`;
 }
 function applyImport(quick = false) {
@@ -3914,7 +3926,7 @@ function applyImport(quick = false) {
   // Grades from a Brightspace export are already in Brightspace; grades from any other file still need exporting.
   let nFill = 0, nBs = 0;
   for (const f of cells.fills) { const sid = sidFor[f.ri]; const iid = iidFor.get(f.p.col.i); if (!sid || !iid) continue; setRaw(c, sid, iid, f.v); setMod(c, sid, iid, f.p.col.bs ? 0 : now); nFill++; }
-  for (const x of cells.conflicts) if ((I.choice.get(x.key) || 'app') === 'bs') { setRaw(c, x.sid, x.iid, x.bs); setMod(c, x.sid, x.iid, x.p.col.bs ? 0 : now); nBs++; }
+  for (const x of cells.conflicts) if ((I.choice.get(x.key) || x.def) === 'bs') { setRaw(c, x.sid, x.iid, x.bs); setMod(c, x.sid, x.iid, x.p.col.bs ? 0 : now); nBs++; }
   logDiff(c, beforeImp, 'import', `Import: ${an.fname}`);
   const switched = DB.cur !== c.id;
   DB.cur = c.id; DB.editsSinceBackup++;
