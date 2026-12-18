@@ -428,11 +428,11 @@ function nameNear(a, b) {
 }
 
 /* ================= Starter email templates ================= */
-const TPL_VERSION = 4;
+const TPL_VERSION = 5;
 /* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
 const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
 const RETEST_OLD = {};
-const STARTER_RANK = ['st-1', 'st-2', 'st-18', 'st-19', 'st-21', 'st-20', 'st-13', 'st-4', 'st-5', 'st-3', 'st-16', 'st-6', 'st-15', 'st-9', 'st-7', 'st-14', 'st-11', 'st-12', 'st-10', 'st-8', 'st-17'];
+const STARTER_RANK = ['st-1', 'st-2', 'st-18', 'st-19', 'st-21', 'st-20', 'st-13', 'st-4', 'st-22', 'st-5', 'st-3', 'st-16', 'st-6', 'st-15', 'st-9', 'st-7', 'st-14', 'st-11', 'st-12', 'st-10', 'st-8', 'st-17'];
 const RETEST_AT = {
   'st-4': ['talk about what might help on the next one.', 'If a retest is available, you can sign up here: {retest}'],
   'st-5': ['reviewing the feedback on returned work.', 'If a retest could help, you can sign up here: {retest}'],
@@ -459,6 +459,7 @@ const STARTERS = [
   {id: 'st-19', title: 'Missing worksheets', subject: '{class}: worksheets to catch up on', body: 'Hi {first},\n\nI wanted to check in because I don\'t have these worksheets from you yet: {worksheets}\n\nEach worksheet is a step toward showing proficiency on its learning target, so completing them keeps those targets within reach. If you\'ve already turned one in, please let me know so I can check, and if something is getting in the way, I\'d be glad to help.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-20', title: 'Missing Core worksheets', subject: '{class}: worksheets for Core learning targets', body: 'Hi {first},\n\nI\'m writing about the Core learning targets, which count toward the minimum needed to pass the course. I don\'t have the worksheets for these Core targets from you yet: {coreworksheets}\n\nA target isn\'t met until its worksheet is in, so these are the most important ones to complete first. If you\'ve already turned one in, please let me know so I can check. I\'m glad to help with any of them during office hours.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-21', title: 'Retest on Core learning targets', subject: '{class}: retesting on Core learning targets', body: 'Hi {first},\n\nI\'d like to encourage you to retest on these Core learning targets, where I don\'t have exam credit from you yet: {coreretests}\n\nCore learning targets count toward the minimum needed to pass the course, and a retest is your chance to show proficiency on them now.\n\nTo sign up for a retest, use this link: {retest}\n\nIf you\'d like to go over the material first, I\'m glad to help during office hours or by email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
+  {id: 'st-22', title: 'Low WeBWorK homework', subject: '{class}: your WeBWorK homework', body: 'Hi {first},\n\nI wanted to check in about WeBWorK. Your current WeBWorK homework average is {percent: WeBWorK Assignments}.\n\nWeBWorK is practice that builds the skills you\'ll need on worksheets and exams, and it also counts toward your course grade. There\'s still time to raise it: working through the remaining assignments, and going back to problems you missed while they\'re still open, can make a real difference.\n\nIf you\'re getting stuck on particular problems, please bring them to office hours or reply to this email, and we\'ll work through them together.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
 ].map(t => { if (RETEST_AT[t.id]) RETEST_OLD[t.id] = addSpecial(t.body); return {...t, body: addRetest(t.id, addSpecial(t.body))}; })
   .sort((a, b) => STARTER_RANK.indexOf(a.id) - STARTER_RANK.indexOf(b.id));
@@ -4307,11 +4308,31 @@ function stuMap(c, s, E, CG) {
     targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
     ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
 }
-const fillOne = (str, c, s, E, CG) => fillWith(str, stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests']);
+/* {item: Exam 1}, {score: …}, {percent: …}, {max: …}: a named grade item's value for the student (the name matched like formulas, case
+   and accents ignored). A line whose value is blank is left out; a name with no item stays as typed (the editor says so). Without a
+   student (BCC) only {max: …} fills. {item: …} reads like the grid: "85/100", "credit" / "no credit", "excused", or the comment. */
+const ITEM_REF = /\{\s*(item|score|percent|max)\s*:\s*([^{}]+?)\s*\}/gi;
+const refItem = (c, name) => c.items.find(it => normN(it.name) === normN(name)) || null;
+function itemRefVal(c, s, kind, it) {
+  if (kind === 'max') return it.type === 'num' ? String(it.max) : '';
+  const v = s ? getG(c, s.id, it.id) : ''; if (v === '') return '';
+  if (kind === 'item') return v === 'EX' ? 'excused' : it.type !== 'num' ? v : isPF(it) ? (+v >= 1 ? 'credit' : 'no credit') : `${v}/${it.max}`;
+  if (it.type !== 'num') return kind === 'score' ? v : '';
+  if (!isScore(v)) return '';
+  return kind === 'score' ? v : r1(+v / +it.max * 100).replace(/\.0$/, '') + '%';
+}
+function fillRefs(str, c, s) {
+  return String(str).split('\n').flatMap(line => {
+    let blank = false;
+    const out = line.replace(ITEM_REF, (m, kind, name) => { const it = refItem(c, name); if (!it) return m; const v = itemRefVal(c, s, kind.toLowerCase(), it); if (v === '') blank = true; return v; });
+    return blank ? [] : [out];
+  }).join('\n');
+}
+const fillOne = (str, c, s, E, CG) => fillWith(fillRefs(str, c, s), stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
   const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', worksheets: '', coreworksheets: '', coreretests: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
-  return fillWith(str, map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
+  return fillWith(fillRefs(str, c, null), map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
 const mailAddr = e => encodeURIComponent(e).replace(/%40/g, '@');
@@ -4364,9 +4385,10 @@ function renderEmLeft() {
     ${t ? `<label class="field" title="Where it's listed first in the Template menu; elsewhere it's under “For … classes” at the bottom"><span>Use in</span><select id="tplFor">${Object.entries(FOR_LBL).map(([k, l]) => `<option value="${k}" ${tplFor(t) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>
     <label class="field"><span>Subject</span><input type="text" id="tplSubject" value="${esc(w.subject)}"></label>
     <label class="field"><span>Message</span><textarea id="tplBody">${esc(w.body)}</textarea></label>
-    <div class="phs" title="Click to insert">${phs.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}${kind === 'weighted' ? `<button type="button" class="btn small ghost" id="phAll" style="padding:1px 8px" title="${S.phAll ? 'Hide the placeholders for learning-target classes' : 'Also show the placeholders for learning-target classes (blank here)'}">${S.phAll ? 'Fewer' : 'Show all'}</button>` : ''}</div>
+    <div class="phs" title="Click to insert">${phs.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}${kind === 'weighted' ? `<button type="button" class="btn small ghost" id="phAll" style="padding:1px 8px" title="${S.phAll ? 'Hide the placeholders for learning-target classes' : 'Also show the placeholders for learning-target classes (blank here)'}">${S.phAll ? 'Fewer' : 'Show all'}</button>` : ''}
+      ${c && c.items.length ? `<select id="phItem" aria-label="Insert a grade item's grade" title="Inserts {item: name}, the student's grade on that item. Also {score: name}, {percent: name} and {max: name}." style="padding:2px 6px;font-size:12.5px;max-width:170px"><option value="">＋ Grade item…</option>${c.items.filter(it => !/[{}]/.test(it.name)).map(it => `<option value="${esc(it.name)}">${esc(it.name)}</option>`).join('')}</select>` : ''}</div>
     <p class="warn" id="phWarn" style="font-size:12.5px;margin:0 0 6px" hidden></p>
-    <p class="dim" style="font-size:12.5px;margin:0 0 10px">Changes here are a working draft; the template stays as it was until you save. A line whose detail is blank (like an office you haven't set, or a score a student doesn't have) is left out.</p>
+    <p class="dim" style="font-size:12.5px;margin:0 0 10px">Changes here are a working draft; the template stays as it was until you save. <code>{item: Exam 1}</code> is a student's grade on that item (also <code>{score: …}</code>, <code>{percent: …}</code>, <code>{max: …}</code>). A line whose detail is blank (like an office you haven't set, or a score a student doesn't have) is left out.</p>
     <div class="row" id="tplBtns"></div>
     <details style="margin-top:14px" ${DB.me.instructor && !(cls()?.special || '').trim() ? '' : 'open'}><summary><b>Your details</b> <span class="muted" style="font-size:12.5px">used by {instructor}, {officehours}, {office}, {special}, {retest}</span></summary>
       <label class="field" style="margin-top:8px"><span>Your name</span><input type="text" id="meName" value="${esc(DB.me.instructor)}" placeholder="Dr. Last name"></label>
@@ -4381,7 +4403,10 @@ function updateTplState() {
   const t = curTpl(), ed = isEdited(), b = $('#tplBtns'); if (!b) return;
   // targets-only placeholders in a weighted class are always blank: say which lines will be left out
   const pw = $('#phWarn'), used = clsKind(cls()) === 'weighted' ? LT_PH.filter(k => new RegExp('\\{' + k + '\\}', 'i').test(DB.work.subject + DB.work.body)) : [];
-  if (pw) { pw.hidden = !used.length; pw.textContent = used.length ? `${used.map(k => '{' + k + '}').join(', ')} ${used.length > 1 ? 'are' : 'is'} for learning-target classes and always blank here, so ${used.length > 1 ? 'their lines are' : 'its line is'} left out.` : ''; }
+  const c = cls(), unknown = c ? [...new Set([...(DB.work.subject + '\n' + DB.work.body).matchAll(ITEM_REF)].filter(m => !refItem(c, m[2])).map(m => m[2].trim()))] : [];
+  const msgs = [...(used.length ? [`${used.map(k => '{' + k + '}').join(', ')} ${used.length > 1 ? 'are' : 'is'} for learning-target classes and always blank here, so ${used.length > 1 ? 'their lines are' : 'its line is'} left out.`] : []),
+    ...(unknown.length ? [`No grade item in this class is named ${unknown.map(n => `“${n}”`).join(', ')}, so ${unknown.length > 1 ? 'those stay' : 'it stays'} as typed.`] : [])];
+  if (pw) { pw.hidden = !msgs.length; pw.textContent = msgs.join(' '); }
   b.innerHTML = `${ed ? '<span class="warn" style="font-size:12.5px">Edited, not saved to the template</span><div class="grow"></div>' : ''}
     <button class="btn small ${ed || !t ? 'primary' : ''}" id="tplSave">${t ? 'Save template' : 'Save as template'}</button>
     ${t ? '<button class="btn small" id="tplDup">Save as new</button>' : ''}${ed ? '<button class="btn small" id="tplRevert">Revert</button>' : ''}
@@ -4414,6 +4439,11 @@ $('#v-emails').addEventListener('change', async e => {
     // the starter's own tag (or the guess from its placeholders) is kept as no setting
     if (t.value === tplFor({...tp, for: undefined})) delete tp.for; else tp.for = t.value;
     save(); renderEmLeft(); toast(`“${tp.title}”: ${FOR_LBL[tplFor(tp)].toLowerCase()}`);
+  } else if (t.id === 'phItem') {
+    if (!t.value) return;
+    const f = $('#' + lastField), ins = `{item: ${t.value}}`, s0 = f.selectionStart ?? f.value.length, s1 = f.selectionEnd ?? f.value.length;
+    f.value = f.value.slice(0, s0) + ins + f.value.slice(s1); t.value = ''; f.focus(); f.setSelectionRange(s0 + ins.length, s0 + ins.length);
+    f.dispatchEvent(new Event('input', {bubbles: true}));
   } else if (t.id === 'emItem') { E.iid = t.value; S.emSel = null; save(); renderEmRight(); }
   else if (t.id === 'emPct') { E.pct = Math.max(0, +t.value || 0); if (E.filter === 'below') S.emSel = null; save(); renderEmRight(); }
   else if (t.id === 'emCoursePct') { E.coursePct = Math.max(0, +t.value || 0); if (E.filter === 'course') S.emSel = null; save(); renderEmRight(); }
