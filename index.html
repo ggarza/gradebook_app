@@ -64,7 +64,7 @@ kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel3);bor
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 table.list tr.sel td{background:rgba(91,157,255,.10)}
 .ltbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--panel2);margin:6px 0;min-width:80px}.ltbar i{display:block}
-#ltChips.ownline{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
+#ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
 .chip{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text)}
 .chip.on{background:rgba(91,157,255,.18);border-color:var(--accent);color:var(--text)}
@@ -302,13 +302,14 @@ details summary{cursor:pointer}
       <div class="search"><input id="stuQ" type="search" placeholder="Find student" title="Show only students whose name, username, email or ID contains these words (/)" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
       <div class="search"><input id="itemQ" type="search" placeholder="Find items" title="Find items by name or category. Separate several with commas, e.g. quiz, exam 2" autocomplete="off" spellcheck="false"><kbd>\</kbd></div>
       <div class="chips" id="catChips"></div>
-      <div class="chips" id="ltChips" hidden></div>
       <span style="position:relative"><button class="btn small" id="missBtn" aria-haspopup="true" title="List only the students who still need a grade: those with a blank in the items you check (or anything missing). Handy for chasing late work.">Only missing ▾</button><div class="colsmenu" id="missMenu" hidden></div></span>
-      <label class="ctl" id="droppedCtl" title="Also list students marked dropped (dimmed). Their grades are kept; they're left out of exports and class statistics."><input type="checkbox" id="showDropped"> Show dropped</label>
+      <label class="ctl" id="protectCtl" hidden title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect"> <span id="protectLbl">Protect credit</span></label>
       <label class="ctl" title="While you enter one column, students who already have a value in it move below the others (1 second after you move on) and are dimmed. Enter jumps to the next student without one."><input type="checkbox" id="moveDone"> Move finished students to the bottom</label>
+      <label class="ctl" id="droppedCtl" title="Also list students marked dropped (dimmed). Their grades are kept; they're left out of exports and class statistics."><input type="checkbox" id="showDropped"> Show dropped</label>
       <span style="position:relative"><button class="btn small" id="colsBtn" title="Show or hide columns: any grade item (formula columns too), category averages and the Missing count (Alt+K)" aria-haspopup="true">Columns ▾</button><div class="colsmenu" id="colsMenu" hidden></div></span>
       <button class="btn small ghost" id="clearF" title="Clear both searches, the category and learning-target chips, Worksheet / Exam, Only missing and Show dropped. Hidden columns stay hidden (use Columns ▾).">Clear filters</button>
       <button class="btn small" id="resortBtn" hidden title="Put the rows back in sorted order (Alt+R)">↻ Re-sort</button>
+      <div class="chips" id="ltChips" hidden></div>
     </div>
     <div class="gridwrap" id="gridwrap" tabindex="0"><table id="grid" class="grid"></table></div>
     <div class="statusbar" id="statusbar"></div>
@@ -1057,7 +1058,7 @@ function creditGuard(c, sid, it, v, go) {
   const old = getG(c, sid, it.id), k = sid + '|' + it.id;
   if (!isPF(it) || old !== '1' || v === '1' || c.grading.lt.protect === false || (S.orig.has(k) && S.orig.get(k) !== '1')) return go();
   const s = stuById(c, sid);
-  confirmDlg('Remove credit?', `<b>${esc(plainName(s))}</b> has credit (✓) on <b>${esc(it.name)}</b>. Change it to ${v === '0' ? '✗ no credit' : v === '' ? 'blank' : esc(v)}?<p class="dim" style="font-size:12.5px">Protect credit is on (Enter grades, learning-target row).</p>`, 'Change it', true)
+  confirmDlg('Remove credit?', `<b>${esc(plainName(s))}</b> has credit (✓) on <b>${esc(it.name)}</b>. Change it to ${v === '0' ? '✗ no credit' : v === '' ? 'blank' : esc(v)}?<p class="dim" style="font-size:12.5px">Protect credit is on (Enter grades, next to Only missing).</p>`, 'Change it', true)
     .then(ok => { if (ok) go(); else { refreshCell(sid, it.id); focusGrid(); } });
 }
 const ltPartLabel = it => LT_PARTS[it.part] || it.name;
@@ -1400,10 +1401,9 @@ function renderFilterUI() {
   const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   const nh = hiddenIds(c).size; $('#colsBtn').innerHTML = `Columns${nh ? ` <span class="warn">(${nh} hidden)</span>` : ''} ▾`;
-  // a class graded by learning targets filters with the target controls (Worksheet / Exam, groups, targets) in place of the
-  // category chips; a weighted class that has target items keeps its chips, with the target controls on a line of their own
+  // a class graded by learning targets filters with the target controls (Worksheet / Exam, groups, targets, on the line below)
+  // in place of the category chips; a weighted class that has target items keeps its chips too
   const ltRow = isLT(c) && ltTargets(c).length > 0; if (ltRow) S.cats.clear();
-  $('#ltChips').classList.toggle('ownline', !ltRow);
   $('#catChips').hidden = ltRow;
   $('#catChips').innerHTML = !ltRow && cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="" title="Show items from every category">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${k ? esc(k) : NOCAT}" title="Show only ${k ? esc(k) + ' items (formula columns in ' + esc(k) + ' too)' : 'items without a category'}. Click more chips to add their categories.">${esc(catLabel(k))}</button>`).join('') : '';
   renderLtChips(c);
@@ -1768,14 +1768,16 @@ $('#catChips').addEventListener('click', e => {
 /* Learning targets row: Worksheet / Exam / Both, a chip per group (selects all its targets) and per target (several at once), and Protect credit. */
 function renderLtChips(c) {
   const T = ltTargets(c), box = $('#ltChips'); box.hidden = !T.length;
+  const off = c.grading.lt.protect === false;
+  $('#protectCtl').hidden = !T.length; $('#ltProtect').checked = !off;
+  $('#protectLbl').className = off ? 'warn' : ''; $('#protectLbl').textContent = off ? '⚠ Protect credit (off)' : 'Protect credit';
   for (const k of [...S.lts]) if (!T.some(t => ltKey(t.code) === k)) S.lts.delete(k);
   if (!T.length) { S.part = ''; return; }
   const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
   const inG = g => T.filter(t => t.group === g), allOn = g => inG(g).every(t => S.lts.has(ltKey(t.code)));
   box.innerHTML = `<span class="seg" title="Show the worksheets, the exams, or both (learning-target items only)">${[['', 'Both'], ['worksheet', 'Worksheet'], ['exam', 'Exam']].map(([v, l]) => `<button type="button" data-ltpart="${v}" class="${S.part === v ? 'on' : ''}">${l}</button>`).join('')}</span>
     <button class="chip ${S.lts.size ? '' : 'on'}" data-ltc="" title="Show every learning target (and the other items)">All targets</button>
-    ${groups.map(g => `<button class="chip grp ${allOn(g) ? 'on' : ''}" data-ltgrp="${esc(g)}" title="Show only the ${esc(g || 'ungrouped')} targets (click again to remove them)">${esc(g || 'No group')}</button>${inG(g).map(t => `<button class="chip ${S.lts.has(ltKey(t.code)) ? 'on' : ''}" data-ltc="${esc(ltKey(t.code))}" title="${esc(ltTitle(t))}: ${esc(t.items.map(it => it.name).join(', '))}. Click more targets to add them.">${esc(t.code)}</button>`).join('')}`).join('')}
-    <label class="ctl" title="Ask before taking credit (✓) away from a student, unless the ✓ was entered since the app was opened. Undo is never blocked."><input type="checkbox" id="ltProtect" ${c.grading.lt.protect !== false ? 'checked' : ''}> ${c.grading.lt.protect === false ? '<span class="warn">⚠ Protect credit (off)</span>' : 'Protect credit'}</label>`;
+    ${groups.map(g => `<button class="chip grp ${allOn(g) ? 'on' : ''}" data-ltgrp="${esc(g)}" title="Show only the ${esc(g || 'ungrouped')} targets (click again to remove them)">${esc(g || 'No group')}</button>${inG(g).map(t => `<button class="chip ${S.lts.has(ltKey(t.code)) ? 'on' : ''}" data-ltc="${esc(ltKey(t.code))}" title="${esc(ltTitle(t))}: ${esc(t.items.map(it => it.name).join(', '))}. Click more targets to add them.">${esc(t.code)}</button>`).join('')}`).join('')}`;
 }
 $('#ltChips').addEventListener('click', e => {
   const c = cls(); const b = e.target.closest('[data-ltc],[data-ltgrp],[data-ltpart]'); if (!b || !c) return;
@@ -1786,7 +1788,7 @@ $('#ltChips').addEventListener('click', e => {
   renderFilterUI(); renderGrid();
 });
 function setProtect(on) { const c = cls(); if (!c) return; c.grading.lt.protect = on; save(); renderLtChips(c); renderCaution(); focusGrid(); if (on) toast('Protect credit is on again'); }
-$('#ltChips').addEventListener('change', e => { if (e.target.id === 'ltProtect') setProtect(e.target.checked); });
+$('#ltProtect').addEventListener('change', e => setProtect(e.target.checked));
 $('#protectOn').addEventListener('click', () => setProtect(true));
 $('#showDropped').addEventListener('change', e => { S.showDropped = e.target.checked; renderGrid(); focusGrid(); });
 $('#moveDone').addEventListener('change', e => { DB.ui.moveDone = e.target.checked; save(); renderGrid(); paintActive(); focusGrid(); });
