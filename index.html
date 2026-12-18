@@ -3097,7 +3097,8 @@ function trackerMsg(c, s, CG, email = false) {
   if (r.status === 'risk') out.alert = `Right now you're not on track to pass with ${an} ${P}. The steps below can change that.`;
   const nx = x.letter && x.letter !== 'F' && LETTERS.indexOf(x.letter) <= LETTERS.indexOf(P) ? ltNextTxt(c, r) : '';
   if (nx) out.steps.push({lead: 'Aiming higher:', text: nx.replace(/^For (an?) (\S+): /, 'for $1 $2 you need ') + '.'});
-  if (!out.steps.length) out.ok = unmet.length ? '' : 'You\'re on track: you\'ve met every learning target given so far.';
+  // never leave "What you can do now" empty: on track, or (an unmet target with nothing to do, like excused parts) nothing to do
+  if (!out.steps.length) out.ok = unmet.length ? 'There\'s nothing you need to do right now.' : 'You\'re on track: you\'ve met every learning target given so far.';
   return out;
 }
 function trackerHTML(c, s, CG) {
