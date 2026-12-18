@@ -1173,7 +1173,8 @@ function renderGrades() {
 }
 function renderFilterUI() {
   const c = cls(); if (!c) return;
-  const cats = []; for (const it of c.items) if (!cats.includes(it.cat)) cats.push(it.cat);
+  // a chip per category of entered items; formula columns don't add chips
+  const cats = []; for (const it of c.items) if (!isCalc(it) && !cats.includes(it.cat)) cats.push(it.cat);
   for (const k of [...S.cats]) if (!cats.includes(k)) S.cats.delete(k);
   $('#catChips').innerHTML = cats.length > 1 ? `<button class="chip ${S.cats.size ? '' : 'on'}" data-cat="">All</button>` + cats.map(k => `<button class="chip ${S.cats.has(k) ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('') : '';
   $('#missingSel').innerHTML = '<option value="">— off —</option>' + c.items.map(it => `<option value="${it.id}">${esc(it.name)}</option>`).join('');
