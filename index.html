@@ -428,11 +428,11 @@ function nameNear(a, b) {
 }
 
 /* ================= Starter email templates ================= */
-const TPL_VERSION = 5;
+const TPL_VERSION = 6;
 /* {special}: the class's Special text, in its own paragraph just above the "Office hours:" line (left out when blank). */
 const addSpecial = b => /\{special\}/i.test(b) ? b : String(b).replace(/(^|\n)(Office hours: \{officehours\})/i, '$1{special}\n\n$2');
 const RETEST_OLD = {};
-const STARTER_RANK = ['st-1', 'st-2', 'st-18', 'st-19', 'st-21', 'st-20', 'st-13', 'st-4', 'st-22', 'st-5', 'st-3', 'st-16', 'st-6', 'st-15', 'st-9', 'st-7', 'st-14', 'st-11', 'st-12', 'st-10', 'st-8', 'st-17'];
+const STARTER_RANK = ['st-1', 'st-2', 'st-18', 'st-23', 'st-19', 'st-21', 'st-20', 'st-13', 'st-4', 'st-22', 'st-5', 'st-3', 'st-16', 'st-6', 'st-15', 'st-9', 'st-7', 'st-14', 'st-11', 'st-12', 'st-10', 'st-8', 'st-17'];
 const RETEST_AT = {
   'st-4': ['talk about what might help on the next one.', 'If a retest is available, you can sign up here: {retest}'],
   'st-5': ['reviewing the feedback on returned work.', 'If a retest could help, you can sign up here: {retest}'],
@@ -460,6 +460,7 @@ const STARTERS = [
   {id: 'st-20', title: 'Missing Core worksheets', subject: '{class}: worksheets for Core learning targets', body: 'Hi {first},\n\nI\'m writing about the Core learning targets, which count toward the minimum needed to pass the course. I don\'t have the worksheets for these Core targets from you yet: {coreworksheets}\n\nA target isn\'t met until its worksheet is in, so these are the most important ones to complete first. If you\'ve already turned one in, please let me know so I can check. I\'m glad to help with any of them during office hours.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-21', title: 'Retest on Core learning targets', subject: '{class}: retesting on Core learning targets', body: 'Hi {first},\n\nI\'d like to encourage you to retest on these Core learning targets, where I don\'t have exam credit from you yet: {coreretests}\n\nCore learning targets count toward the minimum needed to pass the course, and a retest is your chance to show proficiency on them now.\n\nTo sign up for a retest, use this link: {retest}\n\nIf you\'d like to go over the material first, I\'m glad to help during office hours or by email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-22', title: 'Low WeBWorK homework', subject: '{class}: your WeBWorK homework', body: 'Hi {first},\n\nI wanted to check in about WeBWorK. Your current WeBWorK homework average is {percent: WeBWorK Assignments}.\n\nWeBWorK is practice that builds the skills you\'ll need on worksheets and exams, and it also counts toward your course grade. There\'s still time to raise it: working through the remaining assignments, and going back to problems you missed while they\'re still open, can make a real difference.\n\nIf you\'re getting stuck on particular problems, please bring them to office hours or reply to this email, and we\'ll work through them together.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
+  {id: 'st-23', title: 'Where you stand and next steps', subject: '{class}: where you stand and next steps', body: 'Hi {first},\n\nHere\'s an update on where you stand in {class} and what you can do next.\n\nWhere you stand\n{standing}\n\nWhat you can do now\n{todo}\n\nIf you have questions about any of this, or would like help with a learning target, please come to office hours or reply to this email. I\'m glad to help.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'},
   {id: 'st-17', title: 'Welcome to the course', subject: 'Welcome to {class}', body: 'Hi {first},\n\nWelcome to {class}. I\'m looking forward to working with you this semester.\n\nCourse materials and grades are posted in Brightspace. If you have questions at any point, you\'re welcome to come to office hours or reply to this email.\n\nOffice hours: {officehours}\nOffice: {office}\n\nBest regards,\n{instructor}'}
 ].map(t => { if (RETEST_AT[t.id]) RETEST_OLD[t.id] = addSpecial(t.body); return {...t, body: addRetest(t.id, addSpecial(t.body))}; })
   .sort((a, b) => STARTER_RANK.indexOf(a.id) - STARTER_RANK.indexOf(b.id));
@@ -3047,7 +3048,7 @@ function fitTracker(d) {
    no credit or was missed; resubmit a worksheet with no credit; ask about turning in a missing worksheet late; raise the WeBWorK
    average). A target is met once every part has credit; exams are retested with the sign-up link, worksheets are not. alert:
    a red line when they're at risk. Not the same text as {why}, which is written for the instructor. */
-function trackerMsg(c, s, CG) {
+function trackerMsg(c, s, CG, email = false) {
   const r = s ? CG.res.get(s.id) : null, x = r?.lt; if (!x) return null;
   const G = c.grading, L = G.lt, P = G.pass, Rp = L.rules[P], giv = CG.giv, core = ltCoreGroup(c), an = /^[AEF]/.test(P) ? 'an' : 'a';
   const andList = a => a.length < 2 ? a.join('') : a.length === 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
@@ -3066,7 +3067,7 @@ function trackerMsg(c, s, CG) {
     }
     if (L.ww && +Rp.ww > 0) {
       req.push(`${/^[aeiou]/i.test(wwName(c)) ? 'an' : 'a'} ${wwName(c)} average of at least ${+Rp.ww}%`);
-      out.rows.push({label: wwName(c), met: x.ww == null ? '—' : fmtPct(x.ww), given: '', need: `${+Rp.ww}%`, left: x.ww == null || x.ww >= +Rp.ww ? '' : `${r1(+Rp.ww - x.ww)} points`});
+      out.rows.push({label: wwName(c), met: x.ww == null ? '—' : fmtPct(x.ww), given: '', need: `${+Rp.ww}%`, left: x.ww == null || x.ww >= +Rp.ww ? '' : (d => `${d} point${d === '1' ? '' : 's'}`)(r1(+Rp.ww - x.ww).replace(/\.0$/, ''))});
     }
     if (req.length) out.intro = `To pass with ${an} ${P}, you need ${andList(req)}.`;
   }
@@ -3078,9 +3079,9 @@ function trackerMsg(c, s, CG) {
     if (v === '0') (ws ? wsNo : exNo).push(code(t)); else if (v === '' && giv.has(it.id)) (ws ? wsLate : exMiss).push(code(t));
   }
   const uniq = a => [...new Set(a)];
-  if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '. ' + (L.handout.link ? 'Use the link or QR code below.' : 'Ask your instructor how to sign up.')});
-  if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to your instructor.`}); }
-  if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + '. Ask your instructor whether you may turn them in late.'});
+  if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '. ' + (L.handout.link ? (email ? 'Sign up here: ' + L.handout.link.trim() : 'Use the link or QR code below.') : (email ? 'Reply to this email and I\'ll help you sign up.' : 'Ask your instructor how to sign up.'))});
+  if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to ${email ? 'me' : 'your instructor'}.`}); }
+  if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + (email ? '. Let me know if you\'d like to turn them in late.' : '. Ask your instructor whether you may turn them in late.')});
   const need = +Rp?.ww || 0, m = +G.risk.margin || 0;
   if (L.ww && need > 0 && x.ww != null) {
     if (x.ww < need) out.steps.push({lead: `${wwName(c)}:`, text: `your average is ${fmtPct(x.ww)}, and ${an} ${P} needs at least ${need}%. Keep up with the remaining assignments, and redo problems you missed while they're still open.`});
@@ -4330,15 +4331,15 @@ function dropCheckDialog() {
 const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 /* Tags whose whole line is left out when blank: your details and the class's Special text. */
 const DROP_KEYS = [...DETAIL_KEYS, 'special', 'retest'];
-const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests'];
-const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special', 'retest'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retest: 'this class\'s retest sign-up link (Your details below; its line is left out when there\'s none)'};
+const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'standing', 'todo', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests'];
+const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'standing', 'todo', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special', 'retest'];
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retest: 'this class\'s retest sign-up link (Your details below; its line is left out when there\'s none)', standing: 'where they stand, as on the progress tracker: the passing rule and a line per requirement (met, given so far, needed), on lines of their own (targets classes)', todo: 'what they can do now, as on the progress tracker: retest exams, resubmit or turn in worksheets, WeBWorK, one per line (targets classes)'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 /* Placeholders that only mean something in a learning-targets class (blank, so their line is left out, in a weighted class). */
-const LT_PH = ['targets', 'unmet', 'next', 'worksheets', 'coreworksheets', 'coreretests'];
+const LT_PH = ['standing', 'todo', 'targets', 'unmet', 'next', 'worksheets', 'coreworksheets', 'coreretests'];
 /* Which classes a template is for: 'any', 'targets' or 'weighted'. Its own setting (t.for), else the starter's, else 'targets' when it
    uses a targets-only placeholder. Starters about a course percentage are weighted; worksheet and Core retest ones are targets. */
-const STARTER_FOR = {'st-19': 'targets', 'st-20': 'targets', 'st-21': 'targets', 'st-5': 'weighted', 'st-6': 'weighted', 'st-15': 'weighted'};
+const STARTER_FOR = {'st-23': 'targets', 'st-19': 'targets', 'st-20': 'targets', 'st-21': 'targets', 'st-5': 'weighted', 'st-6': 'weighted', 'st-15': 'weighted'};
 const usesLtPh = str => LT_PH.some(k => new RegExp('\\{' + k + '\\}', 'i').test(str));
 const tplFor = t => ['any', 'targets', 'weighted'].includes(t?.for) ? t.for : STARTER_FOR[t?.id] || (usesLtPh((t?.subject || '') + (t?.body || '')) ? 'targets' : 'any');
 const clsKind = c => c?.grading.style === 'targets' ? 'targets' : 'weighted';
@@ -4402,6 +4403,21 @@ function stuScores(c, r) {
   if (r.pct == null) return '';
   return [`Course grade ${fmtPct(r.pct)} (${r.letter})`, ...r.cats.filter(x => x.pct != null && +x.k.weight > 0).map(x => `${x.k.name} ${fmtPct(x.pct)}`)].join(' · ');
 }
+/* {standing} and {todo}: the progress tracker's message as email text (targets classes). {standing}: the red line, the passing rule
+   and a line per requirement; {todo}: one line per step, a note when a * (Core) code appears, or the on-track line. */
+function emStanding(c, s, CG) {
+  const M = c.grading.style === 'targets' ? trackerMsg(c, s, CG, true) : null; if (!M) return '';
+  return [...(M.alert ? [M.alert, ''] : []), ...(M.intro ? [M.intro] : []), ...M.rows.map(w => w.given !== ''
+    ? (w.given === '0' ? `- ${w.label}: none given yet, ${w.need} needed` : `- ${w.label}: ${w.met} met of ${w.given} given so far, ${w.need} needed${w.left ? ` (${w.left} to go)` : ' ✓'}`)
+    : `- ${w.label}: ${w.met}, ${w.need} needed${w.left ? ` (${w.left} to go)` : ' ✓'}`)].join('\n');
+}
+function emTodo(c, s, CG) {
+  const M = c.grading.style === 'targets' ? trackerMsg(c, s, CG, true) : null; if (!M) return '';
+  if (!M.steps.length) return M.ok;
+  const lines = M.steps.map(st => `- ${st.lead} ${st.text}`);
+  if (lines.some(l => /\w\*/.test(l))) lines.push(`(* marks a ${ltCoreGroup(c)} learning target.)`);
+  return lines.join('\n');
+}
 /* {why}: the status reasons, with a missing-items reason naming the items. */
 const whyLines = r => [...r.reasons, ...r.watch].map(x => x.replace(/^(\d+ missing items?)$/, (m, a) => `${a}: ${r.missing.map(i => i.name).join(', ')}`));
 function stuMap(c, s, E, CG) {
@@ -4415,6 +4431,7 @@ function stuMap(c, s, E, CG) {
     missing: r.missing.map(i => i.name).join(', ') || 'none',
     scores: stuScores(c, r), why: whyLines(r).map(x => '\n- ' + x).join(''), worksheets: emWsText(c, r, false), coreworksheets: emWsText(c, r, true),
     coreretests: emRetests(c, s.id, CG).map(x => `\n- ${ltLine(x.t)} (exam: ${x.why})`).join(''),
+    standing: r.lt ? emStanding(c, s, CG) : '', todo: r.lt ? emTodo(c, s, CG) : '',
     targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
     ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
 }
@@ -4438,10 +4455,10 @@ function fillRefs(str, c, s) {
     return blank ? [] : [out];
   }).join('\n');
 }
-const fillOne = (str, c, s, E, CG) => fillWith(fillRefs(str, c, s), stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests']);
+const fillOne = (str, c, s, E, CG) => fillWith(fillRefs(str, c, s), stuMap(c, s, E, CG), [...DROP_KEYS, 'score', 'percent', 'course', 'letter', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'standing', 'todo']);
 function fillBcc(str, c, E) {
   const it = emItem(c, E);
-  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', worksheets: '', coreworksheets: '', coreretests: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
+  const map = {first: '', last: '', name: '', score: '', percent: '', course: '', letter: '', missing: '', scores: '', why: '', worksheets: '', coreworksheets: '', coreretests: '', standing: '', todo: '', targets: '', unmet: '', next: '', class: c.name, item: it?.name || '', max: it?.type === 'num' ? String(it.max) : it?.type === 'avg' ? '100' : '', ...DB.me, special: (c.special || '').trim(), retest: c.grading.lt.handout.link.trim()};
   return fillWith(fillRefs(str, c, null), map, [...DROP_KEYS, ...PERSONAL_KEYS]).replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
 }
 function b64(s) { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); }
