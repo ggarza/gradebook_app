@@ -1252,12 +1252,12 @@ function renderColsMenu() {
   m.innerHTML = `<div class="row" style="gap:6px;margin-bottom:6px"><input type="search" id="colsQ" placeholder="Find column" value="${esc(q)}" autocomplete="off" style="flex:1;min-width:0;padding:4px 8px">
       <button class="btn small" data-cols="show" title="Show every grade item column">Show all</button><button class="btn small" data-cols="hide" title="Hide every grade item column, category average and the Missing count">Hide all</button></div>
     <div class="colslist">
+    <h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
+    <h4>Other</h4><label><input type="checkbox" data-xmiss ${u.cols.missing ? 'checked' : ''}>Missing count</label>
     <h4>Grade items <span class="dim" style="font-weight:400">${c.items.length - hid.size} of ${c.items.length} shown</span></h4>
     ${groups.map((g, gi) => { const on = g.items.filter(it => !hid.has(it.id)).length;
       return `<div class="colsgrp"><label class="colscat"><input type="checkbox" data-hcat="${gi}" ${on === g.items.length ? 'checked' : ''} ${on && on < g.items.length ? 'data-mixed' : ''}><b>${esc(g.cat || 'No category')}</b> <span class="dim">${on}/${g.items.length}</span></label>
         ${g.items.map(it => `<label class="colsit" data-name="${esc(fold(it.name + ' ' + it.cat))}"><input type="checkbox" data-hit="${it.id}" ${hid.has(it.id) ? '' : 'checked'}>${isCalc(it) ? '<span class="ifx">ƒ</span>' : ''}${esc(it.name)}</label>`).join('')}</div>`; }).join('') || '<div class="dim">No grade items yet.</div>'}
-    <h4>Category averages</h4>${cats.length ? cats.map(k => `<label><input type="checkbox" data-xcat="${k.id}" ${u.cols.cats.includes(k.id) ? 'checked' : ''}>${esc(k.name)} <span class="dim">${+k.weight ? `${+k.weight}%${+k.drop ? `, drop ${k.drop}` : ''}` : 'no weight'}</span></label>`).join('') : '<div class="dim">No categories with points items yet.</div>'}
-    <h4>Other</h4><label><input type="checkbox" data-xmiss ${u.cols.missing ? 'checked' : ''}>Missing count</label>
     <div class="dim" style="margin-top:6px">Averages and Missing are pinned next to Course. Everything here is remembered for this class.</div></div>`;
   for (const x of m.querySelectorAll('[data-mixed]')) x.indeterminate = true;
   m._groups = groups; filterColsMenu(); const nb = m.querySelector('.colslist'); if (nb) nb.scrollTop = top;
