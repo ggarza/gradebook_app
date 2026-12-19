@@ -3002,8 +3002,9 @@ const tpBox = (on, gray) => `<svg class="tp-i" viewBox="0 0 20 20"><rect x="1.6"
 const TRACKER_CSS = `@page{size:letter;margin:.15in .75in .5in}
 *{box-sizing:border-box}
 body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.tp{width:7in;height:10.29in;overflow:hidden;display:flex;flex-direction:column;break-after:page;page-break-after:always}
+.tp{width:7in;height:10.29in;overflow:hidden;padding-bottom:4pt;display:flex;flex-direction:column;break-after:page;page-break-after:always}
 .tp:last-child{break-after:auto;page-break-after:auto}
+.tp.tp-measure{height:auto}.tp-measure .tp-fams{flex:none}
 .tp-run{display:flex;justify-content:space-between;font-size:.9em;margin-bottom:.3in}
 .tp-head{display:flex;justify-content:space-between;align-items:flex-end;gap:.2in;margin-bottom:.2in}
 .tp-title{font-size:1.75em;font-weight:400;line-height:1.25}
@@ -3037,7 +3038,9 @@ body{margin:0;color:#000;font:10pt/1.3 Helvetica,"Helvetica Neue",Arial,sans-ser
 /* Move whole families from page 1 to page 2 until page 1 fits (and back if page 2 overflows), then shrink the text of a page that
    still doesn't fit. Runs in the print window, where the pages have their real size. */
 function fitTracker(d) {
-  const over = p => p.scrollHeight > p.clientHeight + 1;
+  // a page is over when its content, at its natural height, is taller than the page less a few points (not scrollHeight,
+  // which can miss a table that runs a little past the edge, so the table lost its bottom rule)
+  const over = p => { const H = p.clientHeight; p.classList.add('tp-measure'); const h = p.getBoundingClientRect().height; p.classList.remove('tp-measure'); return h > H - 4; };
   for (const p1 of d.querySelectorAll('.tp.p1')) {
     const p2 = p1.nextElementSibling, f1 = p1.querySelector('.tp-fams'), f2 = p2.querySelector('.tp-fams');
     while (over(p1) && f1.children.length > 1) f2.prepend(f1.lastElementChild);
@@ -3104,10 +3107,10 @@ function trackerMsg(c, s, CG, email = false) {
 function trackerHTML(c, s, CG) {
   const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
   const mark = (it) => s ? getG(c, s.id, it.id) === '1' : false;
-  const fams = ltFamilies(c).map(({f, ts}) => `<table class="tp-fam"><thead><tr${ts.every(t => tpRowNotYet(c, s, CG, t)) ? ' class="tp-ny"' : ''}><th>${esc('Group ' + f + (H.fam[f] ? ': ' + H.fam[f] : ''))}</th><th class="tp-ws">WS</th><th class="tp-ws">EX</th></tr></thead><tbody>${ts.map(t => {
+  const fams = ltFamilies(c).map(({f, ts}) => `<div><table class="tp-fam"><thead><tr${ts.every(t => tpRowNotYet(c, s, CG, t)) ? ' class="tp-ny"' : ''}><th>${esc('Group ' + f + (H.fam[f] ? ': ' + H.fam[f] : ''))}</th><th class="tp-ws">WS</th><th class="tp-ws">EX</th></tr></thead><tbody>${ts.map(t => {
     const ws = t.items.filter(it => it.part === 'worksheet'), ex = t.items.filter(it => it.part !== 'worksheet');
     return `<tr${tpRowNotYet(c, s, CG, t) ? ' class="tp-ny"' : ''}><td><b class="sans">${esc(t.code)}${core && t.group === core ? '*' : ''}</b>: ${esc(t.desc || t.name)}</td><td class="tp-m">${ws.map(it => tpCirc(mark(it), tpNotYet(c, s, CG, it))).join('')}</td><td class="tp-m">${ex.map(it => tpBox(mark(it), tpNotYet(c, s, CG, it))).join('')}</td></tr>`;
-  }).join('')}</tbody></table>`);
+  }).join('')}</tbody></table></div>`);
   // first guess at the split (fitTracker corrects it in the print window): about 34 lines on page 1
   const weight = h => 2 + (h.match(/<tr>/g) || []).length + Math.floor(h.replace(/<[^>]+>/g, '').length / 105);
   let used = 0, cut = fams.length; for (let i = 0; i < fams.length; i++) { used += weight(fams[i]); if (used > 34 && i > 0) { cut = i; break; } }
@@ -3127,9 +3130,10 @@ function trackerHTML(c, s, CG) {
   const GR = trackerGridRows(c, s, x), boxes = (n, on) => n > 0 ? `<div class="tp-boxes">${Array.from({length: n}, (_, i) => tpBox(i < on)).join('')}</div>` : '';
   const cellH = cl => (cl.ge != null ? `<div class="tp-n">${cl.eq ? '=' : '≥'} ${cl.ge}${cl.pct ? '%' : ''}</div>` : '') + (cl.boxes ? boxes(...cl.boxes) : '')
     + (cl.opt ? `<div class="tp-sm">Optional</div>${boxes(...cl.opt)}` : '') + (cl.named ? `<div class="tp-named">${cl.named.map(it => `<span>${esc(it.code)} ${tpBox(it.on)}</span>`).join('')}</div>` : '');
-  const gridH = GR ? `<table class="tp-grid"><colgroup><col style="width:1.4in"><col style="width:2in">${GR.lets.map(() => '<col>').join('')}</colgroup>
+  // the grid sits in a plain div: as a flex item itself, Safari counted the table shorter than it prints, so it ran off the page
+  const gridH = GR ? `<div><table class="tp-grid"><colgroup><col style="width:1.4in"><col style="width:2in">${GR.lets.map(() => '<col>').join('')}</colgroup>
     <thead><tr><th>Progress Grid</th><th></th>${GR.lets.map(l => `<th>Grade ${esc(l)}</th>`).join('')}</tr></thead>
-    <tbody>${GR.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${cellH(r.base)}</td>${r.cells.map(cl => `<td>${cellH(cl)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    <tbody>${GR.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${cellH(r.base)}</td>${r.cells.map(cl => `<td>${cellH(cl)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '';
   const page2 = `<section class="tp p2"><div class="tp-run"><span>${esc(title)}${name ? ' – ' + esc(name) : ''}</span><span>Page 2 of 2</span></div>
     <div class="tp-fams">${fams.slice(cut).join('')}</div>
     ${L.ww ? `<div class="tp-hw">Current ${esc(H.hw || wwName(c))} Grade: ${x && x.ww != null ? Math.round(x.ww) : ''}</div>` : ''}
