@@ -1039,13 +1039,15 @@ function ltGrade(c, sid, giv) {
   return {pct: letter ? (letter === 'F' ? 0 : +c.grading.cut[letter]) : null, cats: [], lt: {letter, cnt, ww, short, combo}};
 }
 /* The student's targets by group, for the summary: each part's mark and whether the target is met. */
-function ltSummaryHTML(c, s) {
+function ltSummaryHTML(c, s, skip = new Set()) {
   const T = ltTargets(c); if (!T.length) return '';
+  // targets none of whose parts have been given are left out when hidden (skip: item ids not given yet)
+  const shown = t => !t.items.length || !t.items.every(it => skip.has(it.id));
   const mk = it => { const v = getG(c, s.id, it.id); return `<span class="${v === '1' ? 'ok' : v === '0' ? 'bad' : 'dim'}" title="${esc(it.name)}">${esc(ltPartLabel(it))} ${v === '1' ? '✓' : v === '0' ? '✗' : v === 'EX' ? 'EX' : '·'}</span>`; };
   const ST = {met: '<span class="ok">met</span>', part: '<span class="warn">partly</span>', none: '<span class="dim">not met</span>'};
   const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
   return `<table class="sum-t"><thead><tr><th>Learning target</th><th>Parts</th><th class="r">Met</th></tr></thead><tbody>${groups.map(g => `<tr class="cat"><td>${esc(g || 'No group')}</td><td></td><td class="r">${T.filter(t => t.group === g && ltState(c, s.id, t) === 'met').length}/${T.filter(t => t.group === g).length}</td></tr>`
-    + T.filter(t => t.group === g).map(t => `<tr><td>${esc(ltTitle(t))}</td><td>${t.items.map(mk).join(' · ')}</td><td class="r">${ST[ltState(c, s.id, t)] || '<span class="dim">excused</span>'}</td></tr>`).join('')).join('')}</tbody></table>`;
+    + T.filter(t => t.group === g && shown(t)).map(t => `<tr><td>${esc(ltTitle(t))}</td><td>${t.items.map(mk).join(' · ')}</td><td class="r">${ST[ltState(c, s.id, t)] || '<span class="dim">excused</span>'}</td></tr>`).join('')).join('')}</tbody></table>`;
 }
 /* "Supplementary 7/8 · WeBWorK 98.7%" */
 function ltCountsTxt(c, r) {
@@ -2905,8 +2907,15 @@ function zipFiles(files) {
 }
 
 /* ================= Student summary ================= */
-function summaryInner(c, s, CG) {
+/* Items not given yet: no student (this one included) has anything entered for them (formula items have their own checkbox). */
+function sumNotGiven(c, s) {
+  return new Set(c.items.filter(it => !isCalc(it) && getG(c, s.id, it.id) === '' && !c.students.some(x => !x.dropped && getG(c, x.id, it.id) !== '')).map(it => it.id));
+}
+/* hide: leave out items (and learning targets) not given yet; hideCalc: leave out formula items. Both on unless turned off in
+   the summary dialog. */
+function summaryInner(c, s, CG, hide = DB.ui.sumHideNew !== false, hideCalc = DB.ui.sumHideCalc !== false) {
   CG ||= computeCourse(c);
+  const skip = hide ? sumNotGiven(c, s) : new Set(), show = it => !skip.has(it.id) && !(hideCalc && isCalc(it));
   const r = CG.res.get(s.id), giv = CG.giv, wk = weighted(c);
   const graded = c.items.filter(it => getG(c, s.id, it.id) !== '').length;
   const RT = retestMap(c);
@@ -2933,11 +2942,11 @@ function summaryInner(c, s, CG) {
   if (wk.length && !r.lt) {
     for (const cr of r.cats) {
       body += `<tr class="cat"><td>${esc(cr.k.name)} <span class="dim">· ${+cr.k.weight}% of grade${+cr.k.drop ? ` · lowest ${cr.k.drop} dropped` : ''}</span></td><td class="r">${fmtPct(cr.pct)}</td><td></td><td></td><td></td></tr>`;
-      body += c.items.filter(it => it.cat === cr.k.name && it.type === 'num').map(it => rowFor(it, cr.dropped.has(it.id))).join('');
+      body += c.items.filter(it => it.cat === cr.k.name && it.type === 'num' && show(it)).map(it => rowFor(it, cr.dropped.has(it.id))).join('');
     }
     const other = c.items.filter(it => !wk.some(k => k.name === it.cat) || it.type !== 'num');
-    if (other.length) body += `<tr class="cat"><td>Not in the course grade</td><td></td><td></td><td></td><td></td></tr>` + other.map(it => rowFor(it, false)).join('');
-  } else body = c.items.map(it => rowFor(it, false)).join('');
+    if (other.some(show)) body += `<tr class="cat"><td>Not in the course grade</td><td></td><td></td><td></td><td></td></tr>` + other.filter(show).map(it => rowFor(it, false)).join('');
+  } else body = c.items.filter(show).map(it => rowFor(it, false)).join('');
   const emails = c.emails.filter(e => e.to.includes(s.id)).slice().reverse();
   return `<div class="sum"><div class="sum-h"><div><h2>${fullName(s)}</h2><div class="sum-sub">${[dispUser(s), s.email, s.orgId].filter(Boolean).map(esc).join(' · ')}${s.dropped ? ' · <b>dropped</b>' : ''}</div></div>
      <div class="sum-cls">${esc(c.name)}<br>${esc(new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}))}</div></div>
@@ -2949,16 +2958,16 @@ function summaryInner(c, s, CG) {
    </div>
    ${r.reasons.length || r.watch.length || (r.lt && ltNextTxt(c, r)) ? `<ul class="sum-reasons">${[...r.reasons, ...r.watch, ...(r.lt && ltNextTxt(c, r) ? [ltNextTxt(c, r)] : [])].map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
    ${r.lt ? sumMsgHTML(c, s, CG) : ''}
-   ${r.lt ? ltSummaryHTML(c, s) : ''}
+   ${r.lt ? ltSummaryHTML(c, s, skip) : ''}
    <table class="sum-t"><thead><tr><th>Item</th><th class="r">Score</th><th class="r">%</th><th class="r">Class avg</th><th>Note</th></tr></thead><tbody>${body}</tbody></table>
    ${emails.length ? `<h3>Emails</h3><ul class="em">${emails.map(e => `<li>${esc(fmtDate(e.at))}: ${esc(e.subject)} <span class="dim">(${e.mode === 'bcc' ? 'BCC' : 'personal'}, ${esc(e.via)})</span></li>`).join('')}</ul>` : ''}
    <p class="sum-foot">Contains student grade information. Keep it private.</p></div>`;
 }
-/* Learning-target class: the progress tracker's message to the student (Where you stand, What you can do now), in the same words. */
+/* Learning-target class: the progress tracker's message (Where they stand, What they can do now), written to the instructor. */
 function sumMsgHTML(c, s, CG) {
-  const M = trackerMsg(c, s, CG); if (!M) return '';
-  const st = M.intro || M.rows.length ? `<h3>Where you stand <span class="dim" style="font-weight:400">· as on the progress tracker</span></h3>${M.intro ? `<p class="sum-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="sum-t sum-st"><thead><tr><th></th><th class="r">Met so far</th><th class="r">Given so far</th><th class="r">Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th class="r">Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td class="r">${esc(w.met)}</td><td class="r">${esc(w.given)}</td><td class="r">${esc(w.need)}</td><td class="r">${w.left ? esc(w.left) : '<span class="ok">✓</span>'}</td></tr>`).join('')}</tbody></table>` : ''}` : '';
-  const todo = M.steps.length ? `<h3>What you can do now</h3><ul class="sum-reasons">${M.steps.map(x => `<li><b>${esc(x.lead)}</b> ${esc(x.text)}</li>`).join('')}</ul>` : M.ok ? `<h3>What you can do now</h3><p class="sum-p">${esc(M.ok)}</p>` : '';
+  const M = trackerMsg(c, s, CG, false, true); if (!M) return '';
+  const st = M.intro || M.rows.length ? `<h3>Where they stand</h3>${M.intro ? `<p class="sum-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="sum-t sum-st"><thead><tr><th></th><th class="r">Met so far</th><th class="r">Given so far</th><th class="r">Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th class="r">Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td class="r">${esc(w.met)}</td><td class="r">${esc(w.given)}</td><td class="r">${esc(w.need)}</td><td class="r">${w.left ? esc(w.left) : '<span class="ok">✓</span>'}</td></tr>`).join('')}</tbody></table>` : ''}` : '';
+  const todo = M.steps.length ? `<h3>What they can do now</h3><ul class="sum-reasons">${M.steps.map(x => `<li><b>${esc(x.lead)}</b> ${esc(x.text)}</li>`).join('')}</ul>` : M.ok ? `<h3>What they can do now</h3><p class="sum-p">${esc(M.ok)}</p>` : '';
   return st + todo;
 }
 function openSummary(sid, order) {
@@ -2967,7 +2976,9 @@ function openSummary(sid, order) {
   let cur = sid; const CG = computeCourse(c);
   const step = (d, dlg) => { const i = order.indexOf(cur); const j = i + d; if (j < 0 || j >= order.length) return; cur = order[j]; paint(dlg); };
   const paint = dlg => {
-    $('.dlg-b', dlg).innerHTML = summaryInner(c, stuById(c, cur), CG);
+    const n = sumNotGiven(c, stuById(c, cur)).size, nf = c.items.filter(isCalc).length, hide = DB.ui.sumHideNew !== false, hideCalc = DB.ui.sumHideCalc !== false;
+    const box = (id, on, label, tip) => `<label title="${tip}"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
+    $('.dlg-b', dlg).innerHTML = (n || nf ? `<div class="row dim" style="justify-content:flex-end;gap:14px;font-size:12.5px;margin:-4px 0 6px">${n ? box('sumHide', hide, `Hide ${plural(n, 'item')} not given yet`, 'Items no student has a score on yet. Remembered.') : ''}${nf ? box('sumHideCalc', hideCalc, `Hide ${plural(nf, 'formula item')}`, 'Items calculated by a formula from other items. Remembered.') : ''}</div>` : '') + summaryInner(c, stuById(c, cur), CG, hide, hideCalc);
     $('.dlg-h', dlg).textContent = `Student summary (${order.indexOf(cur) + 1} of ${order.length})`;
     $('#sumPrev', dlg).disabled = order.indexOf(cur) <= 0; $('#sumNext', dlg).disabled = order.indexOf(cur) >= order.length - 1;
   };
@@ -2978,7 +2989,7 @@ function openSummary(sid, order) {
       ...(isLT(c) ? [{label: '⬇ Tracker PDF', onClick: () => { trackerDownload(c, [stuById(c, cur)]); return false; }}] : []),
       // a learning-target class prints the student's tracker; other classes print this summary
       {label: isLT(c) ? 'Print tracker' : 'Print', onClick: () => { (isLT(c) ? printTrackers : printSummaries)(c, [stuById(c, cur)]); return false; }}, {label: 'Close', primary: true}],
-    onOpen: d => { paint(d); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
+    onOpen: d => { paint(d); d.addEventListener('change', e => { if (e.target.id === 'sumHide') { DB.ui.sumHideNew = e.target.checked; save(); paint(d); } if (e.target.id === 'sumHideCalc') { DB.ui.sumHideCalc = e.target.checked; save(); paint(d); } }); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
 }
 function printSummaries(c, list) {
   const CG = computeCourse(c);
@@ -3063,8 +3074,9 @@ function fitTracker(d) {
    met so far, given so far, needed, still to go) and what they can do now, one step per kind of action (retest an exam that has
    no credit or was missed; resubmit a worksheet with no credit; ask about turning in a missing worksheet late; raise the WeBWorK
    average). A target is met once every part has credit; exams are retested with the sign-up link, worksheets are not. alert:
-   a red line when they're at risk. Not the same text as {why}, which is written for the instructor. */
-function trackerMsg(c, s, CG, email = false) {
+   a red line when they're at risk. Not the same text as {why}. email: worded for an email from the instructor; staff: the same
+   message written to the instructor about the student (the student summary). */
+function trackerMsg(c, s, CG, email = false, staff = false) {
   const r = s ? CG.res.get(s.id) : null, x = r?.lt; if (!x) return null;
   const G = c.grading, L = G.lt, P = G.pass, Rp = L.rules[P], giv = CG.giv, core = ltCoreGroup(c), an = /^[AEF]/.test(P) ? 'an' : 'a';
   const andList = a => a.length < 2 ? a.join('') : a.length === 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
@@ -3085,7 +3097,7 @@ function trackerMsg(c, s, CG, email = false) {
       req.push(`${/^[aeiou]/i.test(wwName(c)) ? 'an' : 'a'} ${wwName(c)} average of at least ${+Rp.ww}%`);
       out.rows.push({label: wwName(c), met: x.ww == null ? '—' : fmtPct(x.ww), given: '', need: `${+Rp.ww}%`, left: x.ww == null || x.ww >= +Rp.ww ? '' : (d => `${d} point${d === '1' ? '' : 's'}`)(r1(+Rp.ww - x.ww).replace(/\.0$/, ''))});
     }
-    if (req.length) out.intro = `To pass with ${an} ${P}, you need ${andList(req)}.`;
+    if (req.length) out.intro = `To pass with ${an} ${P}, ${staff ? 'they need' : 'you need'} ${andList(req)}.`;
   }
   // what to do, from the parts of each given target that isn't met (Core first)
   const code = t => t.code + (core && t.group === core ? '*' : ''), exNo = [], exMiss = [], wsNo = [], wsLate = [];
@@ -3095,13 +3107,20 @@ function trackerMsg(c, s, CG, email = false) {
     if (v === '0') (ws ? wsNo : exNo).push(code(t)); else if (v === '' && giv.has(it.id)) (ws ? wsLate : exMiss).push(code(t));
   }
   const uniq = a => [...new Set(a)];
-  if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '. ' + (L.handout.link ? (email ? 'Sign up here: ' + L.handout.link.trim() : 'Use the link or QR code below.') : (email ? 'Reply to this email and I\'ll help you sign up.' : 'Ask your instructor how to sign up.'))});
-  if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to ${email ? 'me' : 'your instructor'}.`}); }
-  if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + (email ? '. Let me know if you\'d like to turn them in late.' : '. Ask your instructor whether you may turn them in late.')});
+  const exList = [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '.';
+  if (staff) {
+    if (exNo.length || exMiss.length) out.steps.push({lead: 'Exams to retest:', text: exList + (L.handout.link ? ' They sign up with the retest link.' : '')});
+    if (wsNo.length) out.steps.push({lead: 'Worksheets to resubmit:', text: uniq(wsNo).join(', ') + '. They correct the marked problems and resubmit.'});
+    if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + '. They can ask to turn them in late.'});
+  } else {
+    if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: exList + ' ' + (L.handout.link ? (email ? 'Sign up here: ' + L.handout.link.trim() : 'Use the link or QR code below.') : (email ? 'Reply to this email and I\'ll help you sign up.' : 'Ask your instructor how to sign up.'))});
+    if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to ${email ? 'me' : 'your instructor'}.`}); }
+    if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + (email ? '. Let me know if you\'d like to turn them in late.' : '. Ask your instructor whether you may turn them in late.')});
+  }
   const need = +Rp?.ww || 0, m = +G.risk.margin || 0;
   if (L.ww && need > 0 && x.ww != null) {
-    if (x.ww < need) out.steps.push({lead: `${wwName(c)}:`, text: `your average is ${fmtPct(x.ww)}, and ${an} ${P} needs at least ${need}%. Keep up with the remaining assignments, and redo problems you missed while they're still open.`});
-    else if (x.ww < need + m) out.steps.push({lead: `${wwName(c)}:`, text: `your average is ${fmtPct(x.ww)}, just above the ${need}% ${an} ${P} needs. Keep up with the remaining assignments.`});
+    if (x.ww < need) out.steps.push({lead: `${wwName(c)}:`, text: `${staff ? 'their' : 'your'} average is ${fmtPct(x.ww)}, and ${an} ${P} needs at least ${need}%.${staff ? '' : ' Keep up with the remaining assignments, and redo problems you missed while they\'re still open.'}`});
+    else if (x.ww < need + m) out.steps.push({lead: `${wwName(c)}:`, text: `${staff ? 'their' : 'your'} average is ${fmtPct(x.ww)}, just above the ${need}% ${an} ${P} needs.${staff ? '' : ' Keep up with the remaining assignments.'}`});
   }
   // other missing work that isn't a learning-target part or the WeBWorK average
   const ltIds = new Set(ltTargets(c).flatMap(t => t.items.map(it => it.id))), wwSrc = L.ww || '';
@@ -3109,9 +3128,9 @@ function trackerMsg(c, s, CG, email = false) {
   if (other.length) out.steps.push({lead: 'Missing:', text: other.map(it => it.name).join(', ') + '.'});
   if (r.status === 'risk') out.alert = `Right now you're not on track to pass with ${an} ${P}. The steps below can change that.`;
   const nx = x.letter && x.letter !== 'F' && LETTERS.indexOf(x.letter) <= LETTERS.indexOf(P) ? ltNextTxt(c, r) : '';
-  if (nx) out.steps.push({lead: 'Aiming higher:', text: nx.replace(/^For (an?) (\S+): /, 'for $1 $2 you need ') + '.'});
+  if (nx) out.steps.push({lead: 'Aiming higher:', text: nx.replace(/^For (an?) (\S+): /, `for $1 $2 ${staff ? 'they' : 'you'} need `) + '.'});
   // never leave "What you can do now" empty: on track, or (an unmet target with nothing to do, like excused parts) nothing to do
-  if (!out.steps.length) out.ok = unmet.length ? 'There\'s nothing you need to do right now.' : 'You\'re on track: you\'ve met every learning target given so far.';
+  if (!out.steps.length) out.ok = staff ? (unmet.length ? 'Nothing for them to do right now.' : 'On track: every learning target given so far is met.') : unmet.length ? 'There\'s nothing you need to do right now.' : 'You\'re on track: you\'ve met every learning target given so far.';
   return out;
 }
 function trackerHTML(c, s, CG) {
