@@ -4894,7 +4894,10 @@ function startImport(text, fname) {
   if (impPickDlg) impPickDlg.close();
   let an;
   try { an = analyzeCSV(text, fname); } catch (e) { toast(e.message, {warn: true}); return; }
-  const best = (S.imp?.forClass && DB.classes.find(x => x.id === S.imp.forClass)) || (cls() && an.students.filter(f => matchStudent(cls().students, f)).length === an.students.length ? cls() : null) || bestClassFor(an);
+  // the class to import into: one asked for, else the open class if every row matches it, else the class most rows match,
+  // else the open class if it has no students yet (a roster for a class just set up), else a new class
+  const best = (S.imp?.forClass && DB.classes.find(x => x.id === S.imp.forClass)) || (cls() && an.students.filter(f => matchStudent(cls().students, f)).length === an.students.length ? cls() : null) || bestClassFor(an)
+    || (cls() && !cls().students.some(s => !s.dropped) ? cls() : null);
   S.imp = {an, target: best ? best.id : 'new', newName: fname.replace(/\.[^.]+$/, '').replace(/^Grades?_?/i, '').replace(/_/g, ' ').trim() || 'New class', rowFix: {}, choice: new Map()};
   planImport();
   const why = importNeedsReview();
@@ -4914,6 +4917,8 @@ function planImport() {
     if (!s) return null; used.add(s.id); return {sid: s.id, on: true};
   });
   I.missing = c ? c.students.filter(s => !s.dropped && !used.has(s.id)) : [];
+  // a class with no students yet (just set up, e.g. from a setup file): every row that matches no one is added, not skipped
+  if (c && !c.students.some(s => !s.dropped)) an.students.forEach((f, ri) => { if (!I.match[ri]) I.rowFix[ri] = {mode: 'add'}; });
   I.items = an.cols.filter(col => !col.dup).map(col => {
     let it = null;
     if (c) it = c.items.find(x => !isCalc(x) && x.type === col.type && x.bsName && normN(x.bsName) === normN(col.base) && isPF(x) === !!col.pf) || c.items.find(x => !isCalc(x) && normN(x.name) === normN(col.base) && (x.type === col.type || col.type === 'num'));
@@ -5001,7 +5006,11 @@ function unmatchedHTML(I, c, rows) {
         <optgroup label="Match to a student in this class (closest first)">${cands.map((x, k) => `<option value="m:${x.s.id}" ${val === 'm:' + x.s.id ? 'selected' : ''}>${esc(plainName(x.s))}${k === 0 && x.d < 99 ? ' (closest)' : ''}${x.used ? ' (already matched)' : ''}</option>`).join('')}</optgroup>
         <option value="add" ${val === 'add' ? 'selected' : ''}>Add as a new student</option></select></td></tr>`;
   };
-  return `<div class="note bad" style="margin-top:12px"><b>⚠ ${rows.length === 1 ? 'One row doesn\'t' : rows.length + ' rows don\'t'} match any student in ${esc(c.name)}.</b> Students are rarely added mid-semester, so this is probably a typo, a nickname, a different email, or the wrong class. ${rows.length === 1 ? 'Its grades are' : 'Their grades are'} skipped unless you choose otherwise.</div>
+  const empty = !c.students.some(s => !s.dropped), one = rows.length === 1;
+  // set every row in the box at once (e.g. a whole roster to add)
+  const all = rows.length > 1 ? ` <span style="white-space:nowrap"><button class="btn small" data-imp="fixadd">Add all as new students</button> <button class="btn small" data-imp="fixskip">Skip all</button></span>` : '';
+  return (empty ? `<div class="note" style="margin-top:12px"><b>${one ? 'One student in the file isn\'t' : rows.length + ' students in the file aren\'t'} in ${esc(c.name)} yet.</b> The class has no students, so ${one ? 'it\'s' : 'they\'re'} added as new students. Change a row below to skip it or match it instead.${all}</div>`
+    : `<div class="note bad" style="margin-top:12px"><b>⚠ ${one ? 'One row doesn\'t' : rows.length + ' rows don\'t'} match any student in ${esc(c.name)}.</b> Students are rarely added mid-semester, so this is probably a typo, a nickname, a different email, or the wrong class. ${one ? 'Its grades are' : 'Their grades are'} skipped unless you choose otherwise.${all}</div>`) + `
     <div class="tblwrap"><table class="list"><thead><tr><th>In the file</th><th>Grades in that row</th><th>What to do</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>`;
 }
 function renderImportCard() {
@@ -5128,6 +5137,7 @@ function importDialog() {
       b.addEventListener('click', e => {
         const x = e.target.closest('[data-imp]'); if (!x) return;
         if (x.dataset.imp === 'allapp' || x.dataset.imp === 'allbs') { for (const c of S.imp._cells.conflicts) S.imp.choice.set(c.key, x.dataset.imp === 'allapp' ? 'app' : 'bs'); paintImport(); }
+        else if (x.dataset.imp === 'fixadd' || x.dataset.imp === 'fixskip') { const I = S.imp; I.an.students.forEach((f, ri) => { if (!sidOf(I, ri)) I.rowFix[ri] = {mode: x.dataset.imp === 'fixadd' ? 'add' : 'skip'}; }); paintImport(); }
         else if (x.dataset.imp === 'only') { S.imp.items.forEach((p, k) => { p.include = k === +x.dataset.k; }); paintImport(); }
         else if (x.dataset.imp === 'all' || x.dataset.imp === 'none') { for (const p of S.imp.items) p.include = x.dataset.imp === 'all' && p.col.n > 0; paintImport(); }
       });
