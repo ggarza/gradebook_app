@@ -111,6 +111,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .grid td.cell.ex{color:var(--muted);font-style:italic}
 .grid td.cell.calc{cursor:default;font-style:italic}.grid td.cell.locked{cursor:default;color:var(--muted)}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
 .grid td.changed{background:var(--chg)}
+#hoMsg .changed{border-color:var(--amber)}
 .grid td.over{color:var(--amber);font-weight:700}
 .grid td.unexp::after{content:"";position:absolute;top:5px;left:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .grid td.hasnote::before{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 9px 9px 0;border-color:transparent var(--amber) transparent transparent}
@@ -505,6 +506,9 @@ function fixClass(c) {
   for (const l of LETTERS) { const r = G.lt.rules[l] ||= {}; if (!r.min || typeof r.min !== 'object') r.min = {}; r.combo ??= null; r.ww ??= null; }
   if (!Array.isArray(G.lt.combo)) G.lt.combo = ['Core', 'Supplementary'];
   const H = G.lt.handout ||= {}; for (const k of ['title', 'term', 'link', 'hw']) if (typeof H[k] !== 'string') H[k] = ''; for (const k of ['fam', 'glab']) if (!H[k] || typeof H[k] !== 'object') H[k] = {};
+  // the class's own wording of the tracker / email messages (see TMSG): only strings are kept
+  if (!H.msg || typeof H.msg !== 'object') H.msg = {};
+  for (const v of ['tracker', 'email']) { const o = H.msg[v]; H.msg[v] = {}; if (o && typeof o === 'object') for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) H.msg[v][k] = t; }
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
@@ -3070,15 +3074,62 @@ function fitTracker(d) {
   }
 }
 /* One student's two pages (s null: a blank copy to hand out). */
+/* The message's wording, one entry per situation: a bold lead (steps only) and the text, for the tracker, for emails ({standing},
+   {todo}) and for the instructor (the student summary). The tracker and email wordings can be changed per class (Set up class →
+   Progress tracker → Messages, stored in handout.msg.tracker / .email as "key.lead" / "key.text"); a blank or unchanged one uses
+   these. Tokens in braces are filled in; an unknown one is left as typed. */
+const TMSG = [
+  {k: 'alert', label: 'Not on track (red line)', when: 'The student is at risk.', tokens: '{a grade}',
+    tracker: {text: 'Right now you\'re not on track to pass with {a grade}. The steps below can change that.'}, staff: {text: 'Not on track to pass with {a grade}.'}},
+  {k: 'intro', label: 'Passing rule', when: 'Where you stand, above the table.', tokens: '{a grade}, {requirements}',
+    tracker: {text: 'To pass with {a grade}, you need {requirements}.'}, staff: {text: 'To pass with {a grade}, they need {requirements}.'}},
+  {k: 'retest', label: 'Exams to retest', when: 'An exam part has no credit or was missed, and there is a retest link.', tokens: '{targets}, {link}',
+    tracker: {lead: 'Sign up to retest these exams:', text: '{targets}. Use the link or QR code below.'}, email: {lead: 'Sign up to retest these exams:', text: '{targets}. Sign up here: {link}'},
+    staff: {lead: 'Exams to retest:', text: '{targets}. They sign up with the retest link.'}},
+  {k: 'retestNoLink', label: 'Exams to retest (no link)', when: 'The same, without a retest link.', tokens: '{targets}',
+    tracker: {lead: 'Sign up to retest these exams:', text: '{targets}. Ask your instructor how to sign up.'}, email: {lead: 'Sign up to retest these exams:', text: '{targets}. Reply to this email and I\'ll help you sign up.'},
+    staff: {lead: 'Exams to retest:', text: '{targets}.'}},
+  {k: 'resubmit', label: 'Worksheets to resubmit', when: 'A worksheet part has no credit.', tokens: '{targets}, {these worksheets}, {worksheets}, {them} (singular or plural)',
+    tracker: {lead: 'Resubmit {these worksheets} for credit:', text: '{targets}. Correct the problems marked on your graded {worksheets} and resubmit {them} to your instructor.'},
+    email: {lead: 'Resubmit {these worksheets} for credit:', text: '{targets}. Correct the problems marked on your graded {worksheets} and resubmit {them} to me.'},
+    staff: {lead: 'Worksheets to resubmit:', text: '{targets}. They correct the marked problems and resubmit.'}},
+  {k: 'late', label: 'Worksheets not turned in', when: 'A given worksheet part is blank.', tokens: '{targets}',
+    tracker: {lead: 'Worksheets not turned in:', text: '{targets}. Ask your instructor whether you may turn them in late.'}, email: {lead: 'Worksheets not turned in:', text: '{targets}. Let me know if you\'d like to turn them in late.'},
+    staff: {lead: 'Worksheets not turned in:', text: '{targets}. They can ask to turn them in late.'}},
+  {k: 'wwLow', label: 'Average below the minimum', when: 'The homework average is below the passing letter\'s minimum.', tokens: '{average name}, {average}, {minimum}, {a grade}',
+    tracker: {lead: '{average name}:', text: 'your average is {average}, and {a grade} needs at least {minimum}. Keep up with the remaining assignments, and redo problems you missed while they\'re still open.'},
+    staff: {lead: '{average name}:', text: 'their average is {average}, and {a grade} needs at least {minimum}.'}},
+  {k: 'wwNear', label: 'Average just above the minimum', when: 'Within the At risk margin above it.', tokens: '{average name}, {average}, {minimum}, {a grade}',
+    tracker: {lead: '{average name}:', text: 'your average is {average}, just above the {minimum} {a grade} needs. Keep up with the remaining assignments.'},
+    staff: {lead: '{average name}:', text: 'their average is {average}, just above the {minimum} {a grade} needs.'}},
+  {k: 'missing', label: 'Other missing work', when: 'Missing items that aren\'t target parts or the homework average.', tokens: '{items}',
+    tracker: {lead: 'Missing:', text: '{items}.'}},
+  {k: 'higher', label: 'Aiming higher', when: 'Passing so far; what the next letter needs.', tokens: '{a next grade}, {next}',
+    tracker: {lead: 'Aiming higher:', text: 'for {a next grade} you need {next}.'}, staff: {lead: 'Aiming higher:', text: 'for {a next grade} they need {next}.'}},
+  {k: 'nothing', label: 'Nothing to do', when: 'No step applies, but some given targets aren\'t met (e.g. excused parts).', tokens: '',
+    tracker: {text: 'There\'s nothing you need to do right now.'}, staff: {text: 'Nothing for them to do right now.'}},
+  {k: 'onTrack', label: 'On track', when: 'Every target given so far is met and no step applies.', tokens: '',
+    tracker: {text: 'You\'re on track: you\'ve met every learning target given so far.'}, staff: {text: 'On track: every learning target given so far is met.'}}];
+const TMSG_BY = Object.fromEntries(TMSG.map(m => [m.k, m]));
+/* The built-in wording for a voice (emails use the tracker's unless they have their own). */
+const tmsgDef = (m, voice, part) => ((voice === 'staff' ? m.staff : voice === 'email' ? m.email : null) || m.tracker)[part] ?? '';
+/* The wording in use: the class's own (tracker or email), else the built-in one. */
+function tmsgGet(c, voice, k, part) {
+  const m = TMSG_BY[k], own = voice === 'staff' ? '' : c.grading.lt.handout.msg[voice][k + '.' + part];
+  return typeof own === 'string' && own.trim() ? own : tmsgDef(m, voice, part);
+}
+const tmsgFill = (t, v) => t.replace(/\{([^{}]+)\}/g, (all, k) => v[k] ?? all);
 /* The tracker's message to the student, in plain words: where they stand against the passing rule (one row per requirement:
    met so far, given so far, needed, still to go) and what they can do now, one step per kind of action (retest an exam that has
    no credit or was missed; resubmit a worksheet with no credit; ask about turning in a missing worksheet late; raise the WeBWorK
    average). A target is met once every part has credit; exams are retested with the sign-up link, worksheets are not. alert:
-   a red line when they're at risk. Not the same text as {why}. email: worded for an email from the instructor; staff: the same
-   message written to the instructor about the student (the student summary). */
+   a red line when they're at risk. Not the same text as {why}. email: worded for an email from the instructor; staff: written to
+   the instructor about the student (the student summary). The words come from TMSG (or the class's own). */
 function trackerMsg(c, s, CG, email = false, staff = false) {
   const r = s ? CG.res.get(s.id) : null, x = r?.lt; if (!x) return null;
   const G = c.grading, L = G.lt, P = G.pass, Rp = L.rules[P], giv = CG.giv, core = ltCoreGroup(c), an = /^[AEF]/.test(P) ? 'an' : 'a';
+  const voice = staff ? 'staff' : email ? 'email' : 'tracker', V = {'a grade': `${an} ${P}`, grade: P, link: L.handout.link.trim(), 'average name': wwName(c)};
+  const say = (k, v = {}) => tmsgFill(tmsgGet(c, voice, k, 'text'), {...V, ...v}), step = (k, v = {}) => out.steps.push({lead: tmsgFill(tmsgGet(c, voice, k, 'lead'), {...V, ...v}), text: say(k, v)});
   const andList = a => a.length < 2 ? a.join('') : a.length === 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
   const out = {alert: '', intro: '', rows: [], steps: [], ok: '', P};
   if (Rp && !ltRuleEmpty(c, P)) {
@@ -3097,7 +3148,7 @@ function trackerMsg(c, s, CG, email = false, staff = false) {
       req.push(`${/^[aeiou]/i.test(wwName(c)) ? 'an' : 'a'} ${wwName(c)} average of at least ${+Rp.ww}%`);
       out.rows.push({label: wwName(c), met: x.ww == null ? '—' : fmtPct(x.ww), given: '', need: `${+Rp.ww}%`, left: x.ww == null || x.ww >= +Rp.ww ? '' : (d => `${d} point${d === '1' ? '' : 's'}`)(r1(+Rp.ww - x.ww).replace(/\.0$/, ''))});
     }
-    if (req.length) out.intro = `To pass with ${an} ${P}, ${staff ? 'they need' : 'you need'} ${andList(req)}.`;
+    if (req.length) out.intro = say('intro', {requirements: andList(req)});
   }
   // what to do, from the parts of each given target that isn't met (Core first)
   const code = t => t.code + (core && t.group === core ? '*' : ''), exNo = [], exMiss = [], wsNo = [], wsLate = [];
@@ -3107,30 +3158,23 @@ function trackerMsg(c, s, CG, email = false, staff = false) {
     if (v === '0') (ws ? wsNo : exNo).push(code(t)); else if (v === '' && giv.has(it.id)) (ws ? wsLate : exMiss).push(code(t));
   }
   const uniq = a => [...new Set(a)];
-  const exList = [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ') + '.';
-  if (staff) {
-    if (exNo.length || exMiss.length) out.steps.push({lead: 'Exams to retest:', text: exList + (L.handout.link ? ' They sign up with the retest link.' : '')});
-    if (wsNo.length) out.steps.push({lead: 'Worksheets to resubmit:', text: uniq(wsNo).join(', ') + '. They correct the marked problems and resubmit.'});
-    if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + '. They can ask to turn them in late.'});
-  } else {
-    if (exNo.length || exMiss.length) out.steps.push({lead: 'Sign up to retest these exams:', text: exList + ' ' + (L.handout.link ? (email ? 'Sign up here: ' + L.handout.link.trim() : 'Use the link or QR code below.') : (email ? 'Reply to this email and I\'ll help you sign up.' : 'Ask your instructor how to sign up.'))});
-    if (wsNo.length) { const one = uniq(wsNo).length === 1; out.steps.push({lead: `Resubmit ${one ? 'this worksheet' : 'these worksheets'} for credit:`, text: uniq(wsNo).join(', ') + `. Correct the problems marked on your graded ${one ? 'worksheet and resubmit it' : 'worksheets and resubmit them'} to ${email ? 'me' : 'your instructor'}.`}); }
-    if (wsLate.length) out.steps.push({lead: 'Worksheets not turned in:', text: uniq(wsLate).join(', ') + (email ? '. Let me know if you\'d like to turn them in late.' : '. Ask your instructor whether you may turn them in late.')});
-  }
+  if (exNo.length || exMiss.length) step(V.link ? 'retest' : 'retestNoLink', {targets: [exNo.length ? `${uniq(exNo).join(', ')} (no credit yet)` : '', exMiss.length ? `${uniq(exMiss).join(', ')} (missed)` : ''].filter(Boolean).join('; ')});
+  if (wsNo.length) { const one = uniq(wsNo).length === 1; step('resubmit', {targets: uniq(wsNo).join(', '), 'these worksheets': one ? 'this worksheet' : 'these worksheets', worksheets: one ? 'worksheet' : 'worksheets', them: one ? 'it' : 'them'}); }
+  if (wsLate.length) step('late', {targets: uniq(wsLate).join(', ')});
   const need = +Rp?.ww || 0, m = +G.risk.margin || 0;
   if (L.ww && need > 0 && x.ww != null) {
-    if (x.ww < need) out.steps.push({lead: `${wwName(c)}:`, text: `${staff ? 'their' : 'your'} average is ${fmtPct(x.ww)}, and ${an} ${P} needs at least ${need}%.${staff ? '' : ' Keep up with the remaining assignments, and redo problems you missed while they\'re still open.'}`});
-    else if (x.ww < need + m) out.steps.push({lead: `${wwName(c)}:`, text: `${staff ? 'their' : 'your'} average is ${fmtPct(x.ww)}, just above the ${need}% ${an} ${P} needs.${staff ? '' : ' Keep up with the remaining assignments.'}`});
+    if (x.ww < need) step('wwLow', {average: fmtPct(x.ww), minimum: need + '%'});
+    else if (x.ww < need + m) step('wwNear', {average: fmtPct(x.ww), minimum: need + '%'});
   }
   // other missing work that isn't a learning-target part or the WeBWorK average
   const ltIds = new Set(ltTargets(c).flatMap(t => t.items.map(it => it.id))), wwSrc = L.ww || '';
   const other = r.missing.filter(it => !ltIds.has(it.id) && wwSrc !== 'item:' + it.id && !(wwSrc.startsWith('cat:') && it.cat === wwSrc.slice(4)));
-  if (other.length) out.steps.push({lead: 'Missing:', text: other.map(it => it.name).join(', ') + '.'});
-  if (r.status === 'risk') out.alert = `Right now you're not on track to pass with ${an} ${P}. The steps below can change that.`;
+  if (other.length) step('missing', {items: other.map(it => it.name).join(', ')});
+  if (r.status === 'risk') out.alert = say('alert');
   const nx = x.letter && x.letter !== 'F' && LETTERS.indexOf(x.letter) <= LETTERS.indexOf(P) ? ltNextTxt(c, r) : '';
-  if (nx) out.steps.push({lead: 'Aiming higher:', text: nx.replace(/^For (an?) (\S+): /, `for $1 $2 ${staff ? 'they' : 'you'} need `) + '.'});
+  if (nx) { const mm = nx.match(/^For (an? \S+): (.*)$/); step('higher', mm ? {'a next grade': mm[1], next: mm[2]} : {'a next grade': 'the next letter', next: nx}); }
   // never leave "What you can do now" empty: on track, or (an unmet target with nothing to do, like excused parts) nothing to do
-  if (!out.steps.length) out.ok = staff ? (unmet.length ? 'Nothing for them to do right now.' : 'On track: every learning target given so far is met.') : unmet.length ? 'There\'s nothing you need to do right now.' : 'You\'re on track: you\'ve met every learning target given so far.';
+  if (!out.steps.length) out.ok = say(unmet.length ? 'nothing' : 'onTrack');
   return out;
 }
 function trackerHTML(c, s, CG) {
@@ -3394,6 +3438,24 @@ function trackerZip(c, ss) {
   toast(`Downloaded ${plural(files.length, 'PDF')} in a .zip`);
 }
 /* Set up class → Progress tracker card: what the printed tracker says (targets classes). */
+/* Progress tracker card → Messages: each situation's wording on the tracker and in emails, with the built-in text until changed. */
+function tmsgCardHTML(c) {
+  const own = c.grading.lt.handout.msg, n = Object.keys(own.tracker).length + Object.keys(own.email).length;
+  const field = (m, v, part) => {
+    if (!(part in m.tracker)) return '';
+    const val = tmsgGet(c, v, m.k, part), changed = !!own[v][m.k + '.' + part];
+    return part === 'lead' ? `<input type="text" data-homsg="${v}|${m.k}|lead" value="${esc(val)}" aria-label="${esc(m.label)}: bold start (${v})" class="${changed ? 'changed' : ''}" style="width:100%;font-weight:600;margin-bottom:3px">`
+      : `<textarea data-homsg="${v}|${m.k}|text" rows="2" aria-label="${esc(m.label)}: text (${v})" class="${changed ? 'changed' : ''}" style="width:100%">${esc(val)}</textarea>`;
+  };
+  const rows = TMSG.map(m => {
+    const ch = ['tracker', 'email'].some(v => own[v][m.k + '.lead'] || own[v][m.k + '.text']);
+    return `<tr><td style="width:190px"><b>${esc(m.label)}</b><div class="muted" style="font-size:12px">${esc(m.when)}</div>${m.tokens ? `<div class="dim" style="font-size:12px">${esc(m.tokens)}</div>` : ''}${ch ? `<button class="btn small ghost" data-act="homsgreset" data-k="${m.k}" title="Back to the built-in wording, on the tracker and in emails">Reset</button>` : ''}</td>
+      <td>${field(m, 'tracker', 'lead')}${field(m, 'tracker', 'text')}</td><td>${field(m, 'email', 'lead')}${field(m, 'email', 'text')}</td></tr>`;
+  }).join('');
+  return `<details id="hoMsg" ${S.hoMsgOpen ? 'open' : ''} style="margin-top:12px"><summary><h3 style="display:inline">Messages</h3> <span class="muted">Where you stand and What you can do now, on the tracker and in emails ({standing}, {todo})${n ? ` · ${plural(n, 'change')}` : ''}</span></summary>
+    <p class="sub">Each situation's wording, prefilled with the built-in text. Words in braces are filled in for each student. Clear a box to go back to the built-in text. The student summary keeps its own wording, written to you.${n ? ` <button class="btn small" data-act="homsgresetall">Reset all</button>` : ''}</p>
+    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Situation</th><th>On the tracker</th><th>In emails</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
 function handoutCardHTML(c) {
   if (!isLT(c) || !ltTargets(c).length) return '';
   const H = c.grading.lt.handout, F = ltFamilies(c), noDesc = ltTargets(c).filter(t => !t.desc).length;
@@ -3414,6 +3476,7 @@ function handoutCardHTML(c) {
     </div>
     <h3>Group headings</h3>
     <div class="tblwrap" style="max-height:none"><table class="list"><tbody>${F.map(({f, ts}) => `<tr><td style="width:60px"><b>Group ${esc(f)}</b></td><td><input type="text" data-hofam="${esc(f)}" value="${esc(H.fam[f] || '')}" placeholder="e.g. I can calculate, use, and explain the idea of…" style="width:100%" aria-label="Heading for group ${esc(f)}"></td><td class="muted" style="width:1%;white-space:nowrap">${esc(ts.map(t => t.code).join(', '))}</td></tr>`).join('')}</tbody></table></div>
+    ${tmsgCardHTML(c)}
     <div class="row" style="margin-top:10px"><button class="btn" data-act="hodesc" title="A CSV with a Name column (the target code, e.g. L1) and a Description column, like learningtargets.csv">Import descriptions…</button>
       <span class="muted">${noDesc ? `<span class="warn">${plural(noDesc, 'target')} without a description</span> (the name is used, else just the code).` : 'Every target has a description.'} Edit them in Learning targets above.</span>
       <input type="file" id="hoDescFile" accept=".csv,.txt,text/csv" hidden></div></div>`;
@@ -3553,7 +3616,7 @@ function keepFocus(root, fn) {
     const a = document.activeElement; let sel = null;
     if (a && root.contains(a)) {
       const tr = a.closest('tr[data-kid]'), lr = a.closest('tr[data-lt]');
-      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs', 'data-ltn', 'data-ltd', 'data-ltg', 'data-ho', 'data-hofam', 'data-hoglab', 'data-ltgroups', 'data-ltr', 'data-ltk', 'data-ltww'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
+      const attrs = ['data-k', 'data-cut', 'data-g', 'data-r', 'data-rn', 'data-rs', 'data-ltn', 'data-ltd', 'data-ltg', 'data-ho', 'data-hofam', 'data-hoglab', 'data-homsg', 'data-ltgroups', 'data-ltr', 'data-ltk', 'data-ltww'].filter(k => a.hasAttribute(k)).map(k => `[${k}="${a.getAttribute(k)}"]`).join('');
       if (attrs) sel = (tr ? `tr[data-kid="${tr.dataset.kid}"] ` : lr ? `tr[data-lt="${CSS.escape(lr.dataset.lt)}"] ` : '') + attrs;
     }
     fn();
@@ -3591,6 +3654,12 @@ $('#v-setup').addEventListener('change', e => {
   if (t.matches('[data-ltcombo]')) { const g = t.dataset.ltcombo; G.lt.combo = t.checked ? [...new Set([...G.lt.combo, g])] : G.lt.combo.filter(x => x !== g); courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.matches('[data-ltww]')) { G.lt.ww = t.value; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.matches('[data-ho]')) { G.lt.handout[t.dataset.ho] = t.value.trim(); courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
+  if (t.matches('[data-homsg]')) {
+    // the same as the built-in text (or blank) isn't stored, so a later change to the built-in wording still reaches it
+    const [v, k, part] = t.dataset.homsg.split('|'), m = TMSG_BY[k], val = t.value.trim(), o = G.lt.handout.msg[v];
+    if (!val || val === tmsgDef(m, v, part)) delete o[k + '.' + part]; else o[k + '.' + part] = val;
+    courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
+  }
   if (t.matches('[data-hoglab]')) { const g = t.dataset.hoglab, v = t.value.trim(); if (v) G.lt.handout.glab[g] = v; else delete G.lt.handout.glab[g]; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.matches('[data-hofam]')) { const f = t.dataset.hofam, v = t.value.trim(); if (v) G.lt.handout.fam[f] = v; else delete G.lt.handout.fam[f]; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.id === 'hoDescFile') { const f = t.files[0]; t.value = ''; if (f) f.text().then(x => importLtDescs(c, x)); return; }
@@ -3628,6 +3697,13 @@ $('#v-setup').addEventListener('click', e => {
   else if (a === 'up' || a === 'down') moveItemBy(c, tr.dataset.id, a === 'up' ? (e.shiftKey ? -1e6 : -1) : (e.shiftKey ? 1e6 : 1), a);
   else if (a === 'byname') assignByNameDialog(c);
   else if (a === 'hoall') trackerDownload(c, c.students.filter(s => !s.dropped).sort(cmpName));
+  else if (a === 'homsgreset' || a === 'homsgresetall') {
+    const H = c.grading.lt.handout, k = a === 'homsgreset' ? e.target.closest('[data-k]').dataset.k : null;
+    const before = clone(H.msg);
+    for (const v of ['tracker', 'email']) for (const key of Object.keys(H.msg[v])) if (!k || key.startsWith(k + '.')) delete H.msg[v][key];
+    courseChanged(); renderSetup();
+    toast(k ? `${TMSG_BY[k].label}: built-in wording` : 'Messages: built-in wording', {action: {label: 'Undo', fn: () => { H.msg = before; courseChanged(); renderSetup(); }}});
+  }
   else if (a === 'hoblank') { download(`${safeName(hoTitle(c))} (blank).pdf`, trackerPdf(c, []), 'application/pdf'); toast('Downloaded a blank tracker'); }
   else if (a === 'hodesc') $('#hoDescFile').click();
   else if (a === 'selclear') { S.itemSel.clear(); renderSetupKeep(); }
@@ -3684,6 +3760,8 @@ $('#v-setup').addEventListener('change', e => {
   const c = cls(); if (c) arrangeItems(c, e.target.value);
 });
 /* Keyboard on the grip: ↑/↓ move one place, Home/End to the first/last place. */
+// the Messages section stays open across re-renders
+$('#v-setup').addEventListener('toggle', e => { if (e.target.id === 'hoMsg') S.hoMsgOpen = e.target.open; }, true);
 $('#v-setup').addEventListener('keydown', e => {
   const g = e.target.closest('[data-act="grip"]'); if (!g || e.metaKey || e.ctrlKey || e.altKey) return;
   const d = {ArrowUp: -1, ArrowDown: 1, Home: -1e6, End: 1e6}[e.key]; if (!d) return;
