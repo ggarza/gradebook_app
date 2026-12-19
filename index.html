@@ -3155,8 +3155,8 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
   const X0 = 54, W = 504, TOP = 18, BOT = 756, z = n => n * k, body = z(10), lh = z(13), minGap = z(10);
   const P1 = pdfPage(), P2 = pdfPage(), name = s ? plainName(s) : '';
-  // the page header, close to the top edge (baseline 0.2 in from it)
-  const runHead = (p, left, right) => { if (left) p.text(X0, TOP - 4, left, F.plain, 9); p.text(X0 + W - pdfWidth(right, F.plain, 9), TOP - 4, right, F.plain, 9); };
+  // the page header, close to the top edge (baseline 0.3 in from it)
+  const runHead = (p, left, right) => { if (left) p.text(X0, TOP + 4, left, F.plain, 9); p.text(X0 + W - pdfWidth(right, F.plain, 9), TOP + 4, right, F.plain, 9); };
   // page 1: title and term on the left, name and email on the right (bottoms lined up)
   runHead(P1, '', 'Page 1 of 2');
   let y = TOP + z(29);
