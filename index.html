@@ -3189,14 +3189,14 @@ function trackerHTML(c, s, CG) {
   let used = 0, cut = fams.length; for (let i = 0; i < fams.length; i++) { used += weight(fams[i]); if (used > 34 && i > 0) { cut = i; break; } }
   // the message to the student: where they stand, then what they can do now
   const M = trackerMsg(c, s, CG);
-  const msgH = !M ? '' : `${M.alert ? `<div class="tp-warn">${esc(M.alert)}</div>` : ''}
+  const msgH = !M ? '' : `${M.alert ? `<div class="tp-warn">${esc(M.alert)}</div>` : ''}<p class="tp-p">Last updated: ${esc(new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}))}</p>
     ${M.intro || M.rows.length ? `<div class="tp-h">Where you stand</div>${M.intro ? `<p class="tp-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="tp-st"><thead><tr><th></th><th>Met so far</th><th>Given so far</th><th>Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th>Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td>${esc(w.met)}</td><td>${esc(w.given)}</td><td>${esc(w.need)}</td><td>${w.left ? esc(w.left) : '✓'}</td></tr>`).join('')}</tbody></table>` : ''}` : ''}
     ${M.steps.length ? `<div class="tp-h">What you can do now</div><ul class="tp-msg">${M.steps.map(st => `<li><b class="sans">${esc(st.lead)}</b> ${esc(st.text)}</li>`).join('')}</ul>` : M.ok ? `<p class="tp-p">${esc(M.ok)}</p>` : ''}`;
-  const name = s ? plainName(s) : '', date = new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'});
+  const name = s ? plainName(s) : '';
   const page1 = `<section class="tp p1"><div class="tp-run"><span></span><span>Page 1 of 2</span></div>
     <div class="tp-head"><div class="tp-title">${esc(title)}${H.term ? '<br>' + esc(H.term) : ''}</div><div class="tp-who">${esc(name)}${s?.email ? '<br>' + esc(s.email) : ''}</div></div>
     ${msgH}
-    <div class="tp-intro"><div>${s ? `Last updated: ${esc(date)}` : ''}${H.link ? `${s ? '<br><br>' : ''}To sign up to retest on learning targets, use this link or QR code:<br><span class="tp-link">${esc(H.link)}</span>` : ''}</div>${H.link ? qrSVG(H.link, 'tp-qr') : ''}</div>
+    <div class="tp-intro"><div>${H.link ? `To sign up to retest on learning targets, use this link or QR code:<br><span class="tp-link">${esc(H.link)}</span>` : ''}</div>${H.link ? qrSVG(H.link, 'tp-qr') : ''}</div>
     <p class="tp-legend">A ${tpCirc(true)} mark shows you've shown proficiency on a worksheet. A ${tpBox(true)} mark shows you've shown proficiency on an exam.${core ? ` Learning targets marked with an asterisk <b class="sans">*</b> are ${esc(core)} learning targets.` : ''}${s ? ` Learning targets <span style="color:#c7c7c7">in gray</span> haven't been given yet.` : ''} See the syllabus for more details.</p>
     <div class="tp-fams">${fams.slice(0, cut).join('')}</div></section>`;
   // progress grid: the same rows as the PDF (trackerGridRows)
@@ -3252,6 +3252,8 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   const head = t => { y += pdfLines(P1, pdfWrap([{t, f: F.code, s: hs}], W), X0, y, z(15)) + z(2); };
   if (M) {
     if (M.alert) y += pdfLines(P1, pdfWrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
+    // the date it was made, just above Where you stand
+    y += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], W), X0, y, lh) + z(6);
     if (M.intro || M.rows.length) {
       head('Where you stand');
       if (M.intro) y += pdfLines(P1, pdfWrap([{t: M.intro, f: F.plain, s: ts}], W), X0, y, tl2) + z(4);
@@ -3281,9 +3283,8 @@ function trackerLayout(c, s, CG, k, F = TPF) {
       y += z(5);
     } else if (M.ok) y += pdfLines(P1, pdfWrap([{t: M.ok, f: F.plain, s: ts}], W), X0, y, tl2) + z(8);
   }
-  // last updated, the sign-up link and its QR code
+  // the sign-up link and its QR code
   const qs = z(44), lw = W - qs - z(16); let yl = y;
-  if (s) yl += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], lw), X0, yl, lh) + (H.link ? z(8) : 0);
   if (H.link) {
     yl += pdfLines(P1, pdfWrap([{t: 'To sign up to retest on learning targets, use this link or QR code:', f: F.text, s: body}], lw), X0, yl, lh);
     // the link, broken anywhere when it's wider than the column
