@@ -271,6 +271,7 @@ details summary{cursor:pointer}
 .sum-t .miss{color:var(--amber)}
 .sum-t .dropd{color:var(--dim);text-decoration:line-through}
 .sum h3{font-size:14px;margin:16px 0 6px}
+.sum-p{margin:0 0 8px;color:#cfd5df;font-size:13px}.sum-st{width:auto;margin-bottom:6px}.sum-st td,.sum-st th{padding-right:14px}
 .sum ul.em{margin:0;padding-left:18px;font-size:13px;color:#cfd5df}
 .sum-foot{color:var(--dim);font-size:11.5px;margin-top:14px}
 </style>
@@ -2147,7 +2148,7 @@ function renderCourse() {
       <div class="grow"></div>
       <button class="btn" data-cga="email" ${list.length ? '' : 'disabled'} title="Open Send emails with the students listed here selected">✉ Email these ${list.length}</button>
       ${lt ? `<button class="btn" data-cga="tracker" ${list.length ? '' : 'disabled'} title="Download the two-page progress tracker (PDF) for each student listed here: one PDF per student in a .zip, or one PDF for all. Set it up in Set up class → Progress tracker.">⬇ Progress trackers</button>` : ''}
-      <button class="btn" data-cga="print" ${list.length ? '' : 'disabled'} title="Print a one-page summary for each student listed here">Print summaries</button>
+      <button class="btn" data-cga="print" ${list.length ? '' : 'disabled'} title="${lt ? 'Print the two-page progress tracker for each student listed here' : 'Print a one-page summary for each student listed here'}">${lt ? 'Print trackers' : 'Print summaries'}</button>
     </div>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr>
       <th class="sortable" data-cgs="name">Student${ar('name')}</th><th class="sortable r" data-cgs="course"${lt ? ` title="Targets met in all groups, out of ${ltSoFar() ? 'those given so far' : 'every target'}"` : ''}>${lt ? 'Targets' : 'Course'}${ar('course')}</th><th>Letter</th><th class="sortable" data-cgs="status">Status${ar('status')}</th><th class="sortable r" data-cgs="missing">Missing${ar('missing')}</th>
@@ -2232,7 +2233,7 @@ $('#v-course').addEventListener('click', e => {
     const ids = $('#v-course')._list || [];
     if (a.dataset.cga === 'email') { S.emSel = new Set(ids); const E = cui().em; E.filter = 'all'; E.mode = 'each'; setView('emails'); toast(`${plural(ids.length, 'student')} selected for email`); }
     else if (a.dataset.cga === 'tracker') trackerDownload(c, ids.map(id => stuById(c, id)));
-    else printSummaries(c, ids.map(id => stuById(c, id)));
+    else (isLT(c) ? printTrackers : printSummaries)(c, ids.map(id => stuById(c, id)));
     return;
   }
   const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-course')._list);
@@ -2947,10 +2948,18 @@ function summaryInner(c, s, CG) {
      <div class="stat"><span>Graded</span><b>${graded} of ${c.items.length}</b></div>
    </div>
    ${r.reasons.length || r.watch.length || (r.lt && ltNextTxt(c, r)) ? `<ul class="sum-reasons">${[...r.reasons, ...r.watch, ...(r.lt && ltNextTxt(c, r) ? [ltNextTxt(c, r)] : [])].map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+   ${r.lt ? sumMsgHTML(c, s, CG) : ''}
    ${r.lt ? ltSummaryHTML(c, s) : ''}
    <table class="sum-t"><thead><tr><th>Item</th><th class="r">Score</th><th class="r">%</th><th class="r">Class avg</th><th>Note</th></tr></thead><tbody>${body}</tbody></table>
    ${emails.length ? `<h3>Emails</h3><ul class="em">${emails.map(e => `<li>${esc(fmtDate(e.at))}: ${esc(e.subject)} <span class="dim">(${e.mode === 'bcc' ? 'BCC' : 'personal'}, ${esc(e.via)})</span></li>`).join('')}</ul>` : ''}
    <p class="sum-foot">Contains student grade information. Keep it private.</p></div>`;
+}
+/* Learning-target class: the progress tracker's message to the student (Where you stand, What you can do now), in the same words. */
+function sumMsgHTML(c, s, CG) {
+  const M = trackerMsg(c, s, CG); if (!M) return '';
+  const st = M.intro || M.rows.length ? `<h3>Where you stand <span class="dim" style="font-weight:400">· as on the progress tracker</span></h3>${M.intro ? `<p class="sum-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="sum-t sum-st"><thead><tr><th></th><th class="r">Met so far</th><th class="r">Given so far</th><th class="r">Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th class="r">Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td class="r">${esc(w.met)}</td><td class="r">${esc(w.given)}</td><td class="r">${esc(w.need)}</td><td class="r">${w.left ? esc(w.left) : '<span class="ok">✓</span>'}</td></tr>`).join('')}</tbody></table>` : ''}` : '';
+  const todo = M.steps.length ? `<h3>What you can do now</h3><ul class="sum-reasons">${M.steps.map(x => `<li><b>${esc(x.lead)}</b> ${esc(x.text)}</li>`).join('')}</ul>` : M.ok ? `<h3>What you can do now</h3><p class="sum-p">${esc(M.ok)}</p>` : '';
+  return st + todo;
 }
 function openSummary(sid, order) {
   const c = cls(); if (!c || !stuById(c, sid)) return;
@@ -2967,7 +2976,8 @@ function openSummary(sid, order) {
       {label: '🕘 History', onClick: () => { historyDialog({sid: cur}); }},
       {label: '✉ Email this student', onClick: () => { S.emSel = new Set([cur]); const E = cui().em; E.filter = 'all'; E.mode = 'each'; setView('emails'); }},
       ...(isLT(c) ? [{label: '⬇ Tracker PDF', onClick: () => { trackerDownload(c, [stuById(c, cur)]); return false; }}] : []),
-      {label: 'Print', onClick: () => { printSummaries(c, [stuById(c, cur)]); return false; }}, {label: 'Close', primary: true}],
+      // a learning-target class prints the student's tracker; other classes print this summary
+      {label: isLT(c) ? 'Print tracker' : 'Print', onClick: () => { (isLT(c) ? printTrackers : printSummaries)(c, [stuById(c, cur)]); return false; }}, {label: 'Close', primary: true}],
     onOpen: d => { paint(d); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
 }
 function printSummaries(c, list) {
