@@ -498,7 +498,7 @@ function fixClass(c) {
   c.students ||= []; c.items ||= []; c.g ||= {}; c.mod ||= {}; c.notes ||= {}; c.emails ||= [];
   c.grading ||= defGrading(c); if (typeof c.special !== 'string') c.special = '';
   const G = c.grading; G.cats ||= []; G.cut ||= {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C'; G.risk ||= {};
-  G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ltBehind: 2, ...G.risk};
+  G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ltBehind: 2, ltSecure: false, ...G.risk};
   G.lt ||= {}; if (!Array.isArray(G.lt.groups)) G.lt.groups = [...LT_GROUPS]; if (!G.lt.targets || typeof G.lt.targets !== 'object') G.lt.targets = {};
   if (G.style !== 'targets') G.style = 'weighted';
   if (!G.lt.rules || typeof G.lt.rules !== 'object') G.lt.rules = ltDefRules();
@@ -947,7 +947,9 @@ function riskFor(c, s, r, giv) {
     else if (r.pct < pass + m) watch.push(`Course grade ${fmtPct(r.pct)} is within ${m} points of passing`);
   }
   const n = r.missing.length;
-  if (R.missing && n >= (+R.missingN || 1)) reasons.push(`${plural(n, 'missing item')}`);
+  // a targets class can leave missing items out of At risk once the passing letter's targets are met (only the average is left)
+  if (R.missing && n >= (+R.missingN || 1) && R.ltSecure && r.lt && ltPassTargetsMet(c, r)) watch.push(`${plural(n, 'missing item')} (the ${c.grading.pass} targets are already met)`);
+  else if (R.missing && n >= (+R.missingN || 1)) reasons.push(`${plural(n, 'missing item')}`);
   else if (n) watch.push(`${plural(n, 'missing item')}`);
   if (R.exam && R.examCat && !r.lt) {
     const k = c.grading.cats.find(x => x.name === R.examCat) || {name: R.examCat, drop: 0, mode: 'equal'};
@@ -1069,6 +1071,12 @@ function ltNextTxt(c, r) {
 function ltUnmetTxt(c, sid, t, giv) {
   const bad = t.items.map(it => { const v = getG(c, sid, it.id); return v === '0' ? `${ltPartLabel(it)} ✗` : v === '' && giv.has(it.id) ? `${ltPartLabel(it)} missing` : ''; }).filter(Boolean);
   return t.code + (bad.length ? ` (${bad.join(', ')})` : '');
+}
+/* Every target count the passing letter's rule asks for is met (each group's minimum and the combined minimum); the average isn't checked. */
+function ltPassTargetsMet(c, r) {
+  const G = c.grading, L = G.lt, x = r.lt, R = L.rules[G.pass]; if (!x || !R || ltRuleEmpty(c, G.pass)) return false;
+  if (L.groups.some(g => (+R.min[g] || 0) > 0 && x.cnt[g].met < +R.min[g])) return false;
+  return !(+R.combo > 0 && x.combo.length && x.combo.reduce((a, g) => a + x.cnt[g].met, 0) < +R.combo);
 }
 /* Passing is out of reach without retests when targets given and not met are more than the targets still to come can make up.
    Short by Behind (risk.ltBehind, default 2) or more targets: At risk; by fewer: Needs retest. The average below the passing
@@ -3559,6 +3567,7 @@ function ltCourseCardHTML(c) {
         <label class="row"><input type="checkbox" data-r="pct" ${G.risk.pct ? 'checked' : ''}> passing (${esc(G.pass)}) needs <input type="number" class="sm" data-rn="ltBehind" min="1" max="50" value="${Math.max(1, +G.risk.ltBehind || 1)}"> or more targets back from retests (more targets given and not met than the targets still to come can make up), or the average is below the ${esc(G.pass)} minimum</label>
         <p class="dim" style="font-size:12.5px;margin:6px 0 0 24px"><b>Needs retest</b> when passing needs fewer targets back than that. Set it to 1 to mark every such student At risk.</p>
         <label class="row" style="margin-top:6px"><input type="checkbox" data-r="missing" ${G.risk.missing ? 'checked' : ''}> <input type="number" class="sm" data-rn="missingN" min="1" max="50" value="${+G.risk.missingN}"> or more items are missing (blank: not attempted or not turned in)</label>
+        <label class="row" style="margin:4px 0 0 24px" title="Missing items can't lower the letter once its target counts are met; the student is on Watch instead"><input type="checkbox" data-r="ltSecure" ${G.risk.ltSecure ? 'checked' : ''}> except once the ${esc(G.pass)} target counts are met (only the average is left to keep)</label>
         <label class="row" style="margin-top:6px">Watch: any other target given and not met yet, any missing item, or the average within <input type="number" class="sm" data-rn="margin" min="0" max="30" step="any" value="${+G.risk.margin}"> points of the ${esc(G.pass)} minimum</label>
       </div></div></div>`;
 }
