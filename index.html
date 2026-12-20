@@ -4617,13 +4617,13 @@ function renderEmails() {
 }
 function renderEmLeft() {
   const box = $('#emLeft'); if (!box) return;
-  const w = DB.work, t = curTpl(), c = cls(), kind = clsKind(c), other = DB.templates.filter(x => ![kind, 'any'].includes(tplFor(x)));
+  const w = DB.work, t = curTpl(), c = cls(), kind = clsKind(c);
   const tplOpts = l => l.map(x => `<option value="${x.id}" ${x.id === w.tpl ? 'selected' : ''}>${esc(x.title || 'Untitled')}${starterEdited(x) ? ' (edited)' : ''}</option>`).join('');
   const phs = kind === 'targets' || S.phAll ? PH : PH.filter(k => !LT_PH.includes(k));
   box.innerHTML = `<div class="row"><h2>Message</h2><div class="grow"></div><button class="btn small" id="tplNew">＋ New template</button></div>
-    <label class="field" style="margin-top:8px"><span>Template</span><select id="tplSel">${tplOpts(DB.templates.filter(x => tplFor(x) === 'any' || tplFor(x) === kind))}${other.length ? `<optgroup label="For ${kind === 'targets' ? 'weighted' : 'learning-target'} classes">${tplOpts(other)}</optgroup>` : ''}${!t ? '<option value="" selected>(custom message)</option>' : ''}</select></label>
+    <label class="field" style="margin-top:8px"><span>Template</span><select id="tplSel">${[kind, 'any', kind === 'targets' ? 'weighted' : 'targets'].map(k => [k, DB.templates.filter(x => tplFor(x) === k)]).filter(([, l]) => l.length).map(([k, l]) => `<optgroup label="${k === 'any' ? 'For any class' : `For ${k === 'targets' ? 'learning-target' : 'weighted'} classes`}">${tplOpts(l)}</optgroup>`).join('')}${!t ? '<option value="" selected>(custom message)</option>' : ''}</select></label>
     <div class="two"><label class="field"><span>Template name</span><input type="text" id="tplTitle" value="${esc(w.title)}"></label>
-    ${t ? `<label class="field" title="Where it's listed first in the Template menu; elsewhere it's under “For … classes” at the bottom"><span>Use in</span><select id="tplFor">${Object.entries(FOR_LBL).map(([k, l]) => `<option value="${k}" ${tplFor(t) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>
+    ${t ? `<label class="field" title="Which heading it's under in the Template menu: this kind of class first, then any class, then the other kind at the bottom"><span>Use in</span><select id="tplFor">${Object.entries(FOR_LBL).map(([k, l]) => `<option value="${k}" ${tplFor(t) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>
     <label class="field"><span>Subject</span><input type="text" id="tplSubject" value="${esc(w.subject)}"></label>
     <label class="field"><span>Message</span><textarea id="tplBody">${esc(w.body)}</textarea></label>
     <div class="phs" title="Click to insert">${phs.map(k => `<button type="button" data-ph="${k}" title="${esc(PH_HELP[k])}">{${k}}</button>`).join('')}${kind === 'weighted' ? `<button type="button" class="btn small ghost" id="phAll" style="padding:1px 8px" title="${S.phAll ? 'Hide the placeholders for learning-target classes' : 'Also show the placeholders for learning-target classes (blank here)'}">${S.phAll ? 'Fewer' : 'Show all'}</button>` : ''}
