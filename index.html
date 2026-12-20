@@ -111,7 +111,7 @@ table.list td.g-near{color:var(--amber);background:rgba(240,180,41,.12)}table.li
 .grid td.cell.ex{color:var(--muted);font-style:italic}
 .grid td.cell.calc{cursor:default;font-style:italic}.grid td.cell.locked{cursor:default;color:var(--muted)}.ifx{color:var(--accent);font-style:italic;font-weight:700;margin-right:4px}
 .grid td.changed{background:var(--chg)}
-#hoMsg .changed{border-color:var(--amber)}
+#hoMsg .changed,#wMsg .changed{border-color:var(--amber)}
 .grid td.over{color:var(--amber);font-weight:700}
 .grid td.unexp::after{content:"";position:absolute;top:5px;left:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .grid td.hasnote::before{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 9px 9px 0;border-color:transparent var(--amber) transparent transparent}
@@ -509,6 +509,8 @@ function fixClass(c) {
   // the class's own wording of the tracker / email messages (see TMSG): only strings are kept
   if (!H.msg || typeof H.msg !== 'object') H.msg = {};
   for (const v of ['tracker', 'email']) { const o = H.msg[v]; H.msg[v] = {}; if (o && typeof o === 'object') for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) H.msg[v][k] = t; }
+  // the same for a weighted class's email message (see WMSG)
+  { const o = G.wmsg; G.wmsg = {}; if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) G.wmsg[k] = t; }
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
@@ -3599,7 +3601,22 @@ function courseCardHTML(c) {
         <label class="row" style="margin-top:6px"><input type="checkbox" data-r="missing" ${G.risk.missing ? 'checked' : ''}> <input type="number" class="sm" data-rn="missingN" min="1" max="50" value="${+G.risk.missingN}"> or more items are missing</label>
         <label class="row" style="margin-top:6px"><input type="checkbox" data-r="exam" ${G.risk.exam ? 'checked' : ''}> the <select data-rs="examCat"><option value="">(choose)</option>${examOpts}</select> average is below passing</label>
         <label class="row" style="margin-top:6px">Watch: within <input type="number" class="sm" data-rn="margin" min="0" max="30" step="any" value="${+G.risk.margin}"> points of passing, or any missing item</label>
-      </div></div></div>`;
+      </div></div>${wmsgCardHTML(c)}</div>`;
+}
+/* Course grade card → Messages (weighted classes): each situation's wording in emails ({standing}, {todo}), built-in until changed. */
+function wmsgCardHTML(c) {
+  const own = c.grading.wmsg, n = Object.keys(own).length;
+  const field = (m, part) => {
+    if (!(part in m.email)) return '';
+    const val = wmsgGet(c, m.k, part), changed = !!own[m.k + '.' + part];
+    return part === 'lead' ? `<input type="text" data-wmsg="${m.k}|lead" value="${esc(val)}" aria-label="${esc(m.label)}: bold start" class="${changed ? 'changed' : ''}" style="width:100%;font-weight:600;margin-bottom:3px">`
+      : `<textarea data-wmsg="${m.k}|text" rows="2" aria-label="${esc(m.label)}: text" class="${changed ? 'changed' : ''}" style="width:100%">${esc(val)}</textarea>`;
+  };
+  const rows = WMSG.map(m => `<tr><td style="width:190px"><b>${esc(m.label)}</b><div class="muted" style="font-size:12px">${esc(m.when)}</div>${m.tokens ? `<div class="dim" style="font-size:12px">${esc(m.tokens)}</div>` : ''}${own[m.k + '.lead'] || own[m.k + '.text'] ? `<button class="btn small ghost" data-act="wmsgreset" data-k="${m.k}" title="Back to the built-in wording">Reset</button>` : ''}</td>
+      <td>${field(m, 'lead')}${field(m, 'text')}</td></tr>`).join('');
+  return `<details id="wMsg" ${S.wMsgOpen ? 'open' : ''} style="margin-top:12px"><summary><h3 style="display:inline">Messages</h3> <span class="muted">Where you stand and What you can do now, in emails ({standing}, {todo})${n ? ` · ${plural(n, 'change')}` : ''}</span></summary>
+    <p class="sub">Each situation's wording, prefilled with the built-in text. Words in braces are filled in for each student. Clear a box to go back to the built-in text. Steps start with “- ” and the bold start; the category averages under the course grade aren't worded here.${n ? ` <button class="btn small" data-act="wmsgresetall">Reset all</button>` : ''}</p>
+    <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Situation</th><th>In emails</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 /* Learning targets card: one row per target (from the credit items' codes) with its name, group, parts and how many students met it. */
 function ltCardHTML(c) {
@@ -3673,6 +3690,11 @@ $('#v-setup').addEventListener('change', e => {
     if (!val || val === tmsgDef(m, v, part)) delete o[k + '.' + part]; else o[k + '.' + part] = val;
     courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
   }
+  if (t.matches('[data-wmsg]')) {
+    const [k, part] = t.dataset.wmsg.split('|'), val = t.value.trim();
+    if (!val || val === wmsgDef(k, part)) delete G.wmsg[k + '.' + part]; else G.wmsg[k + '.' + part] = val;
+    courseChanged(); keepFocus($('#v-setup'), renderSetup); return;
+  }
   if (t.matches('[data-hoglab]')) { const g = t.dataset.hoglab, v = t.value.trim(); if (v) G.lt.handout.glab[g] = v; else delete G.lt.handout.glab[g]; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.matches('[data-hofam]')) { const f = t.dataset.hofam, v = t.value.trim(); if (v) G.lt.handout.fam[f] = v; else delete G.lt.handout.fam[f]; courseChanged(); keepFocus($('#v-setup'), renderSetup); return; }
   if (t.id === 'hoDescFile') { const f = t.files[0]; t.value = ''; if (f) f.text().then(x => importLtDescs(c, x)); return; }
@@ -3716,6 +3738,12 @@ $('#v-setup').addEventListener('click', e => {
     for (const v of ['tracker', 'email']) for (const key of Object.keys(H.msg[v])) if (!k || key.startsWith(k + '.')) delete H.msg[v][key];
     courseChanged(); renderSetup();
     toast(k ? `${TMSG_BY[k].label}: built-in wording` : 'Messages: built-in wording', {action: {label: 'Undo', fn: () => { H.msg = before; courseChanged(); renderSetup(); }}});
+  }
+  else if (a === 'wmsgreset' || a === 'wmsgresetall') {
+    const G = c.grading, k = a === 'wmsgreset' ? e.target.closest('[data-k]').dataset.k : null, before = clone(G.wmsg);
+    for (const key of Object.keys(G.wmsg)) if (!k || key.startsWith(k + '.')) delete G.wmsg[key];
+    courseChanged(); renderSetup();
+    toast(k ? `${WMSG_BY[k].label}: built-in wording` : 'Messages: built-in wording', {action: {label: 'Undo', fn: () => { G.wmsg = before; courseChanged(); renderSetup(); }}});
   }
   else if (a === 'hoblank') { download(`${safeName(hoTitle(c))} (blank).pdf`, trackerPdf(c, []), 'application/pdf'); toast('Downloaded a blank tracker'); }
   else if (a === 'hodesc') $('#hoDescFile').click();
@@ -3774,7 +3802,7 @@ $('#v-setup').addEventListener('change', e => {
 });
 /* Keyboard on the grip: ↑/↓ move one place, Home/End to the first/last place. */
 // the Messages section stays open across re-renders
-$('#v-setup').addEventListener('toggle', e => { if (e.target.id === 'hoMsg') S.hoMsgOpen = e.target.open; }, true);
+$('#v-setup').addEventListener('toggle', e => { if (e.target.id === 'hoMsg') S.hoMsgOpen = e.target.open; if (e.target.id === 'wMsg') S.wMsgOpen = e.target.open; }, true);
 $('#v-setup').addEventListener('keydown', e => {
   const g = e.target.closest('[data-act="grip"]'); if (!g || e.metaKey || e.ctrlKey || e.altKey) return;
   const d = {ArrowUp: -1, ArrowDown: 1, Home: -1e6, End: 1e6}[e.key]; if (!d) return;
@@ -4548,26 +4576,47 @@ function emTodo(c, s, CG) {
 /* {standing} and {todo} in a weighted class. {standing}: the red line when At risk, the course grade and what passing needs, then
    each weighted category's average (with its share of the grade when the weights add up to 100). {todo}: missing work, the
    categories below passing (the At risk exam category first, the others only while the course grade is below passing or within
-   the margin), what the next letter needs once passing, else an on-track or keep-going line. */
+   the margin), what the next letter needs once passing, else an on-track or keep-going line. The words come from WMSG (or the
+   class's own, Set up class → Course grade → Messages, stored in grading.wmsg as "key.lead" / "key.text"). */
+const WMSG = [
+  {k: 'alert', label: 'Not on track (red line)', when: 'The student is at risk.', tokens: '{a grade}',
+    email: {text: 'Right now you\'re not on track to pass with {a grade}. The steps below can change that.'}},
+  {k: 'grade', label: 'Course grade', when: 'Where you stand, above the category averages.', tokens: '{course}, {letter}, {a grade}, {passing}',
+    email: {text: 'Your course grade so far is {course} ({letter}). To pass with {a grade}, you need at least {passing}.'}},
+  {k: 'missing', label: 'Missing work', when: 'Given items without a grade (they count as 0).', tokens: '{items}, {These count}, {they\'re}, {them} (singular or plural)',
+    email: {lead: 'Missing work:', text: '{items}. {These count} as 0 until {they\'re} in. Let me know if you\'d like to turn {them} in late.'}},
+  {k: 'low', label: 'Category below passing', when: 'The At risk exam category, or any category while the course grade is below passing or within the margin.', tokens: '{category}, {average}, {passing}',
+    email: {lead: '{category}:', text: 'your average is {average}, below passing ({passing}). Bring questions to office hours, and use any retests or resubmissions the course allows.'}},
+  {k: 'higher', label: 'Aiming higher', when: 'Passing; what the next letter needs (not for an A).', tokens: '{a next grade}, {cutoff}, {points}',
+    email: {lead: 'Aiming higher:', text: 'for {a next grade} you need {cutoff}, {points} above where you are now.'}},
+  {k: 'onTrack', label: 'On track', when: 'Passing and no step applies.', tokens: '',
+    email: {text: 'You\'re on track: your course grade is passing and nothing is missing. Keep it up.'}},
+  {k: 'keepGoing', label: 'Below passing, no step', when: 'Below passing and no step applies (e.g. no weighted categories).', tokens: '',
+    email: {text: 'Keep up with the remaining assignments, and bring any questions to office hours.'}}];
+const WMSG_BY = Object.fromEntries(WMSG.map(m => [m.k, m]));
+const wmsgDef = (k, part) => WMSG_BY[k].email[part] ?? '';
+function wmsgGet(c, k, part) { const own = c.grading.wmsg[k + '.' + part]; return typeof own === 'string' && own.trim() ? own : wmsgDef(k, part); }
 const anL = l => /^[AEF]/.test(l) ? 'an' : 'a';
+function wmsgVars(c) { const P = c.grading.pass; return {'a grade': `${anL(P)} ${P}`, grade: P, passing: passPct(c) + '%'}; }
+const wSay = (c, k, v = {}) => tmsgFill(wmsgGet(c, k, 'text'), {...wmsgVars(c), ...v});
+const wStep = (c, k, v = {}) => `- ${tmsgFill(wmsgGet(c, k, 'lead'), {...wmsgVars(c), ...v})} ${wSay(c, k, v)}`;
 function emStandingW(c, r) {
   if (r.pct == null) return '';
-  const P = c.grading.pass, tw = weighted(c).reduce((a, k) => a + +k.weight, 0);
-  return [...(r.status === 'risk' ? [`Right now you're not on track to pass with ${anL(P)} ${P}. The steps below can change that.`, ''] : []),
-    `Your course grade so far is ${fmtPct(r.pct)} (${r.letter}). To pass with ${anL(P)} ${P}, you need at least ${passPct(c)}%.`,
+  const tw = weighted(c).reduce((a, k) => a + +k.weight, 0);
+  return [...(r.status === 'risk' ? [wSay(c, 'alert'), ''] : []), wSay(c, 'grade', {course: fmtPct(r.pct), letter: r.letter}),
     ...(r.cats || []).filter(x => x.pct != null).map(x => `- ${x.k.name}${Math.abs(tw - 100) < 1e-9 ? ` (${+x.k.weight}% of the grade)` : ''}: ${fmtPct(x.pct)}`)].join('\n');
 }
 function emTodoW(c, r) {
   if (r.pct == null) return '';
-  const P = c.grading.pass, pass = passPct(c), R = c.grading.risk, m = +R.margin || 0, out = [];
-  if (r.missing.length) out.push(`- Missing work: ${r.missing.map(i => i.name).join(', ')}. ${r.missing.length === 1 ? 'It counts' : 'These count'} as 0 until ${r.missing.length === 1 ? 'it\'s' : 'they\'re'} in. Let me know if you'd like to turn ${r.missing.length === 1 ? 'it' : 'them'} in late.`);
+  const pass = passPct(c), R = c.grading.risk, m = +R.margin || 0, out = [];
+  if (r.missing.length) { const one = r.missing.length === 1; out.push(wStep(c, 'missing', {items: r.missing.map(i => i.name).join(', '), 'These count': one ? 'It counts' : 'These count', 'they\'re': one ? 'it\'s' : 'they\'re', them: one ? 'it' : 'them'})); }
   const exam = R.exam && R.examCat ? R.examCat : '';
   const low = (r.cats || []).filter(x => x.pct != null && x.pct < pass && (x.k.name === exam || r.pct < pass + m))
     .sort((a, b) => (b.k.name === exam) - (a.k.name === exam) || a.pct - b.pct);
-  for (const x of low) out.push(`- ${x.k.name}: your average is ${fmtPct(x.pct)}, below passing (${pass}%). Bring questions to office hours, and use any retests or resubmissions the course allows.`);
+  for (const x of low) out.push(wStep(c, 'low', {category: x.k.name, average: fmtPct(x.pct)}));
   const i = LETTERS.indexOf(r.letter);
-  if (r.pct >= pass && i > 0) { const nx = LETTERS[i - 1], d = r1(+c.grading.cut[nx] - r.pct).replace(/\.0$/, ''); out.push(`- Aiming higher: for ${anL(nx)} ${nx} you need ${+c.grading.cut[nx]}%, ${d} point${d === '1' ? '' : 's'} above where you are now.`); }
-  if (!out.length) out.push(r.pct >= pass ? 'You\'re on track: your course grade is passing and nothing is missing. Keep it up.' : 'Keep up with the remaining assignments, and bring any questions to office hours.');
+  if (r.pct >= pass && i > 0) { const nx = LETTERS[i - 1], d = r1(+c.grading.cut[nx] - r.pct).replace(/\.0$/, ''); out.push(wStep(c, 'higher', {'a next grade': `${anL(nx)} ${nx}`, cutoff: +c.grading.cut[nx] + '%', points: `${d} point${d === '1' ? '' : 's'}`})); }
+  if (!out.length) out.push(wSay(c, r.pct >= pass ? 'onTrack' : 'keepGoing'));
   return out.join('\n');
 }
 /* {why}: the status reasons, with a missing-items reason naming the items. */
