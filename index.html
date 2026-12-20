@@ -3189,7 +3189,7 @@ function trackerHTML(c, s, CG) {
   let used = 0, cut = fams.length; for (let i = 0; i < fams.length; i++) { used += weight(fams[i]); if (used > 34 && i > 0) { cut = i; break; } }
   // the message to the student: where they stand, then what they can do now
   const M = trackerMsg(c, s, CG);
-  const msgH = !M ? '' : `${M.alert ? `<div class="tp-warn">${esc(M.alert)}</div>` : ''}<p class="tp-p">Last updated: ${esc(new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}))}</p>
+  const msgH = !M ? '' : `<p class="tp-p">Last updated: ${esc(new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}))}</p>${M.alert ? `<div class="tp-warn">${esc(M.alert)}</div>` : ''}
     ${M.intro || M.rows.length ? `<div class="tp-h">Where you stand</div>${M.intro ? `<p class="tp-p">${esc(M.intro)}</p>` : ''}${M.rows.length ? `<table class="tp-st"><thead><tr><th></th><th>Met so far</th><th>Given so far</th><th>Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${esc(M.P)}</th><th>Still to go</th></tr></thead><tbody>${M.rows.map(w => `<tr><td>${esc(w.label)}</td><td>${esc(w.met)}</td><td>${esc(w.given)}</td><td>${esc(w.need)}</td><td>${w.left ? esc(w.left) : '✓'}</td></tr>`).join('')}</tbody></table>` : ''}` : ''}
     ${M.steps.length ? `<div class="tp-h">What you can do now</div><ul class="tp-msg">${M.steps.map(st => `<li><b class="sans">${esc(st.lead)}</b> ${esc(st.text)}</li>`).join('')}</ul>` : M.ok ? `<p class="tp-p">${esc(M.ok)}</p>` : ''}`;
   const name = s ? plainName(s) : '';
@@ -3251,9 +3251,9 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   const M = trackerMsg(c, s, CG), hs = z(12), ts = z(10.5), tl2 = z(13.5);
   const head = t => { y += pdfLines(P1, pdfWrap([{t, f: F.code, s: hs}], W), X0, y, z(15)) + z(2); };
   if (M) {
-    if (M.alert) y += pdfLines(P1, pdfWrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
-    // the date it was made, just above Where you stand
+    // the date it was made, first in the message (above the red line and Where you stand)
     y += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], W), X0, y, lh) + z(6);
+    if (M.alert) y += pdfLines(P1, pdfWrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
     if (M.intro || M.rows.length) {
       head('Where you stand');
       if (M.intro) y += pdfLines(P1, pdfWrap([{t: M.intro, f: F.plain, s: ts}], W), X0, y, tl2) + z(4);
