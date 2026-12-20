@@ -2890,7 +2890,7 @@ function pdfLines(p, lines, x, y, lh, opt = {}) {
     for (const a of ln.atoms) {
       const ax = x + off + a.x + a.sp * extra;
       if (a.icon) { const top = base - a.s * 0.78; if (a.icon === 'circ') { p.circle(ax + a.s / 2, top + a.s / 2, a.s * 0.42, 0.7, a.gray); if (a.on) p.check(ax + a.s * 0.08, top + a.s * 0.08, a.s * 0.84); } else if (a.icon === 'box') { p.rect(ax + a.s * 0.08, top + a.s * 0.08, a.s * 0.84, a.s * 0.84, 0.7, a.gray); if (a.on) p.check(ax, top, a.s); } else p.check(ax, top, a.s); }
-      else p.text(ax, base, a.t, a.f, a.s, a.color);
+      else p.text(ax, base + (a.dy || 0), a.t, a.f, a.s, a.color);   // dy: moved down from the baseline
     }
   });
   return lines.length * lh;
@@ -3236,6 +3236,9 @@ function trackerPages(c, s, CG, F = TPF) {
   return r.pages;
 }
 function trackerLayout(c, s, CG, k, F = TPF) {
+  // an asterisk (Core targets) in Helvetica, 40% larger and lowered to sit in the line: the text fonts' asterisks are small and faint
+  const star = r => r.icon || !String(r.t).includes('*') ? [r] : String(r.t).split(/(\*)/).filter(Boolean).map(t => t === '*' ? {...r, t, f: 'H', s: r.s * 1.4, dy: r.s * 0.3} : {...r, t});
+  const wrap = (runs, w) => pdfWrap(runs.flatMap(star), w);
   const L = c.grading.lt, H = L.handout, r = s ? CG.res.get(s.id) : null, x = r?.lt, core = ltCoreGroup(c), title = hoTitle(c);
   const X0 = 54, W = 504, TOP = 18, BOT = 756, z = n => n * k, body = z(10), lh = z(13), minGap = z(10);
   const P1 = pdfPage(), P2 = pdfPage(), name = s ? plainName(s) : '';
@@ -3249,21 +3252,21 @@ function trackerLayout(c, s, CG, k, F = TPF) {
   const boxW = Math.min(230, Math.max(180, ...who.map(t => pdfWidth(t, F.plain, wsz)))), fitSz = t => Math.min(wsz, wsz * boxW / Math.max(1, pdfWidth(t, F.plain, wsz)));
   // a title up to 12% too wide shrinks to keep the name and email beside it; longer ones go above them
   const fitT = (W - boxW - 16) / Math.max(1, pdfWidth(title, F.title, z(17))), tsz = z(17) * (fitT >= 0.88 && fitT < 1 ? fitT : 1), tlh = tsz * 21 / 17;
-  const side = pdfWidth(title, F.title, tsz) + 16 <= W - boxW + 0.01, tl = pdfWrap([{t: title, f: F.title, s: tsz}], side ? W - boxW - 16 : W);
-  const left = H.term ? tl.concat(pdfWrap([{t: H.term, f: F.title, s: tsz}], W - boxW - 16)) : tl, start = side ? 0 : tl.length;
+  const side = pdfWidth(title, F.title, tsz) + 16 <= W - boxW + 0.01, tl = wrap([{t: title, f: F.title, s: tsz}], side ? W - boxW - 16 : W);
+  const left = H.term ? tl.concat(wrap([{t: H.term, f: F.title, s: tsz}], W - boxW - 16)) : tl, start = side ? 0 : tl.length;
   pdfLines(P1, left, X0, y, tlh);
   who.forEach((t, i) => P1.text(X0 + W - boxW, y + (start + i) * tlh + tlh * 0.78, t, F.plain, fitSz(t)));
   y += Math.max(left.length, start + who.length) * tlh + z(10);
   // the message to the student: an alert, Where you stand (the rule and a small table), What you can do now (bold leads)
   const M = trackerMsg(c, s, CG), hs = z(12), ts = z(10.5), tl2 = z(13.5);
-  const head = t => { y += pdfLines(P1, pdfWrap([{t, f: F.code, s: hs}], W), X0, y, z(15)) + z(2); };
+  const head = t => { y += pdfLines(P1, wrap([{t, f: F.code, s: hs}], W), X0, y, z(15)) + z(2); };
   if (M) {
     // the date it was made, first in the message (above the red line and Where you stand)
-    y += pdfLines(P1, pdfWrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], W), X0, y, lh) + z(6);
-    if (M.alert) y += pdfLines(P1, pdfWrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
+    y += pdfLines(P1, wrap([{t: 'Last updated: ' + new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'long', day: 'numeric'}), f: F.text, s: body}], W), X0, y, lh) + z(6);
+    if (M.alert) y += pdfLines(P1, wrap([{t: M.alert, f: F.ui, s: z(11), color: '0.8 0 0'}], W), X0, y, z(14)) + z(6);
     if (M.intro || M.rows.length) {
       head('Where you stand');
-      if (M.intro) y += pdfLines(P1, pdfWrap([{t: M.intro, f: F.plain, s: ts}], W), X0, y, tl2) + z(4);
+      if (M.intro) y += pdfLines(P1, wrap([{t: M.intro, f: F.plain, s: ts}], W), X0, y, tl2) + z(4);
       if (M.rows.length) {
         // right-aligned number columns after the labels; a thin rule under the header; ✓ when a requirement is met
         const hdr = ['Met so far', 'Given so far', `Needed for ${/^[AEF]/.test(M.P) ? 'an' : 'a'} ${M.P}`, 'Still to go'], cs = z(9.5), gap = z(18);
@@ -3285,15 +3288,15 @@ function trackerLayout(c, s, CG, k, F = TPF) {
       for (const st of M.steps) {
         // the bullet sits a fixed small gap before the text, whatever the font's bullet width
         const ind = z(11); P1.text(X0 + ind - z(4.5) - pdfWidth('•', F.plain, ts), y + ts, '•', F.plain, ts);
-        y += pdfLines(P1, pdfWrap([{t: st.lead + ' ', f: F.code, s: ts}, {t: st.text, f: F.plain, s: ts}], W - ind), X0 + ind, y, tl2) + z(3);
+        y += pdfLines(P1, wrap([{t: st.lead + ' ', f: F.code, s: ts}, {t: st.text, f: F.plain, s: ts}], W - ind), X0 + ind, y, tl2) + z(3);
       }
       y += z(5);
-    } else if (M.ok) y += pdfLines(P1, pdfWrap([{t: M.ok, f: F.plain, s: ts}], W), X0, y, tl2) + z(8);
+    } else if (M.ok) y += pdfLines(P1, wrap([{t: M.ok, f: F.plain, s: ts}], W), X0, y, tl2) + z(8);
   }
   // the sign-up link and its QR code
   const qs = z(44), lw = W - qs - z(16); let yl = y;
   if (H.link) {
-    yl += pdfLines(P1, pdfWrap([{t: 'To sign up to retest on learning targets, use this link or QR code:', f: F.text, s: body}], lw), X0, yl, lh);
+    yl += pdfLines(P1, wrap([{t: 'To sign up to retest on learning targets, use this link or QR code:', f: F.text, s: body}], lw), X0, yl, lh);
     // the link, broken anywhere when it's wider than the column
     let part = ''; const ls = z(9.5), out = [];
     for (const ch of H.link) { if (part && pdfWidth(part + ch, F.plain, ls) > lw) { out.push(part); part = ''; } part += ch; }
@@ -3312,17 +3315,17 @@ function trackerLayout(c, s, CG, k, F = TPF) {
     {t: ' mark shows you\'ve shown proficiency on an exam.' + (core ? ' Learning targets marked with an asterisk ' : ''), f: F.text, s: body}, ...(core ? [{t: '*', f: F.code, s: body}, {t: ` are ${core} learning targets.`, f: F.text, s: body}] : []),
     ...(s ? [{t: ' Learning targets ', f: F.text, s: body}, {t: 'in gray', f: F.text, s: body, color: TP_GRAY_TEXT}, {t: ' haven\'t been given yet.', f: F.text, s: body}] : []),
     {t: ' See the syllabus for more details.', f: F.text, s: body}];
-  y += pdfLines(P1, pdfWrap(legend, W), X0, y, z(15.5), {justify: true, width: W}) + z(6);
+  y += pdfLines(P1, wrap(legend, W), X0, y, z(15.5), {justify: true, width: W}) + z(6);
   // families: a heading row (with WS / EX over the marks), then a row per target
   const tw = W - z(60), cxWS = X0 + W - z(37), cxEX = X0 + W - z(12);
   const fams = ltFamilies(c).map(({f, ts}) => {
     const gGray = ts.every(t => tpRowNotYet(c, s, CG, t)) ? TP_GRAY_TEXT : undefined;
-    const hl = pdfWrap([{t: 'Group ' + f + (H.fam[f] ? ': ' + H.fam[f] : ''), f: F.head, s: body, color: gGray}], tw), hh = hl.length * lh + z(3);
+    const hl = wrap([{t: 'Group ' + f + (H.fam[f] ? ': ' + H.fam[f] : ''), f: F.head, s: body, color: gGray}], tw), hh = hl.length * lh + z(3);
     const rows = ts.map(t => {
       // a trailing note like "Worksheet 1, Exam 1" or "(Section 4.5)" can have its own font
       const d = t.desc || t.name, m = d.match(/^(.*?)(\s(?:Worksheets?\s\d.*|Exams?\s\d.*|\((?:Sections?|§)[^)]*\)))$/);
       const color = tpRowNotYet(c, s, CG, t) ? TP_GRAY_TEXT : undefined;
-      const lines = pdfWrap([{t: t.code + (core && t.group === core ? '*' : ''), f: F.code, s: body, color}, {t: ': ' + (m && F.note !== F.text ? m[1] : d), f: F.text, s: body, color}, ...(m && F.note !== F.text ? [{t: m[2], f: F.note, s: body, color}] : [])], tw);
+      const lines = wrap([{t: t.code + (core && t.group === core ? '*' : ''), f: F.code, s: body, color}, {t: ': ' + (m && F.note !== F.text ? m[1] : d), f: F.text, s: body, color}, ...(m && F.note !== F.text ? [{t: m[2], f: F.note, s: body, color}] : [])], tw);
       return {t, lines, h: Math.max(lines.length * lh, z(16)) + z(3)};
     });
     return {h: hh + rows.reduce((a, b) => a + b.h, 0), draw(p, y0) {
