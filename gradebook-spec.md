@@ -68,7 +68,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 
 ## Layout
 
-1. **Header:** app name; **Class** menu (alphabetical, plus "Rename or manage classes…"); **＋ New class**; save status ("Saved in this browser · backed up 3 days ago", amber and clickable after a week of changes without a backup; red if saving is paused or failed); **Help**.
+1. **Header:** app name; **Class** menu (alphabetical, plus "Rename or manage classes…", which opens the Classes card with **＋ New class**); save status ("Saved in this browser · backed up 3 days ago", amber and clickable after a week of changes without a backup; red if saving is paused or failed); **Help**.
 2. **Tabs:** Enter grades · Course grades · Statistics · Send emails · Set up class · Export & import · Manage data, plus **⌨ Shortcuts ?**.
 3. **Banner** (only when needed): saved data couldn't be read, or the browser has no gradebook but automatic copies exist.
 4. The app reopens on the last tab used, with each class's filters and sort as they were left.

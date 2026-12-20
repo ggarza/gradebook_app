@@ -281,7 +281,6 @@ details summary{cursor:pointer}
 <header class="top">
   <div class="brand"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="7" width="20" height="18" rx="3" fill="none" stroke="#5b9dff" stroke-width="2.2"/><path d="M6 13h20M13 7v18" stroke="#5b9dff" stroke-width="2.2"/><path d="M16.5 19.5l2.5 2.5 4.5-5" fill="none" stroke="#3ecf8e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Gradebook</span></div>
   <label class="clsWrap"><span class="lbl">Class</span><select id="classSel" title="Switch class (Alt+C)"></select></label>
-  <button id="newClassBtn" class="btn">＋ New class</button>
   <div class="grow"></div>
   <span id="saveState" class="savestate"></span>
   <button id="helpBtn" class="btn ghost">Help</button>
@@ -4346,7 +4345,6 @@ function newClassDialog() {
       DB.cur = c.id; courseChanged(); loadUI(); renderAll(); toast(`Created ${name}`);
     }}], onOpen: d => $('#n-name', d).focus()});
 }
-$('#newClassBtn').addEventListener('click', newClassDialog);
 $('#classSel').addEventListener('change', e => {
   const v = e.target.value;
   if (v === '__manage') { e.target.value = DB.cur || ''; setView('data'); return; }
