@@ -66,7 +66,7 @@ kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--panel3);bor
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 table.list tr.sel td{background:rgba(91,157,255,.10)}
 .ltbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--panel2);margin:6px 0;min-width:80px}.ltbar i{display:block}
-#ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button{padding:4px 10px;font-size:13px}
+#ltChips{flex-basis:100%}#ltChips .chip.grp{color:var(--text);font-weight:600}#ltChips .seg button,.cgseg button{padding:4px 10px;font-size:13px}.cgseg{margin-right:6px}
 .chip{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text)}
 .chip.on{background:rgba(91,157,255,.18);border-color:var(--accent);color:var(--text)}
@@ -2335,9 +2335,14 @@ function assignCheckHTML(c, CG, u) {
   const grpOf = r => r.it.lt ? ltGroupOf(c, r.it.lt) : '';
   const grps = isLT(c) ? c.grading.lt.groups.filter(g => rows.some(r => grpOf(r) === g)) : [];
   const grp = grps.includes(u.cg.igrp) ? u.cg.igrp : '';
-  const chips = grps.length ? `<div class="chips" style="margin:2px 0 8px">${['', ...grps].map(g => { const n = g ? rows.filter(r => grpOf(r) === g).length : rows.length;
-    return `<button class="chip ${grp === g ? 'on' : ''}" data-cgig="${esc(g)}" title="${esc(g ? `Parts of ${g} learning targets: ${plural(n, 'item')}` : `Every graded item: ${plural(n, 'item')}`)}">${esc(g || 'All')}</button>`; }).join('')}</div>` : '';
-  if (grp) rows = rows.filter(r => grpOf(r) === grp);
+  // and by part, like Enter grades: Worksheet or Exam hides the other kind of target part (other items stay)
+  const parts = isLT(c) && rows.some(r => isPF(r.it) && r.it.lt), part = parts && LT_PARTS[u.cg.ipart] ? u.cg.ipart : '';
+  const partOk = r => !part || !isPF(r.it) || !r.it.lt || r.it.part === part;
+  const chips = grps.length || parts ? `<div class="chips" style="margin:2px 0 8px;align-items:center">
+    ${parts ? `<span class="seg cgseg" title="Show the worksheets, the exams, or both (learning-target items only)">${[['', 'Both'], ['worksheet', 'Worksheet'], ['exam', 'Exam']].map(([v, l]) => `<button type="button" data-cgip="${v}" class="${part === v ? 'on' : ''}">${l}</button>`).join('')}</span>` : ''}
+    ${grps.length ? ['', ...grps].map(g => { const n = rows.filter(r => partOk(r) && (!g || grpOf(r) === g)).length;
+    return `<button class="chip ${grp === g ? 'on' : ''}" data-cgig="${esc(g)}" title="${esc(g ? `Parts of ${g} learning targets: ${plural(n, 'item')}` : `Every graded item: ${plural(n, 'item')}`)}">${esc(g || 'All')}</button>`; }).join('') : ''}</div>` : '';
+  const nAll = rows.length; rows = rows.filter(r => partOk(r) && (!grp || grpOf(r) === grp));
   const srt = u.cg.isort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
   const val = r => srt.key === 'name' ? null : srt.key === 'mean' ? r.mean ?? 1e9 : r[srt.key];
   rows.sort((a, b) => srt.key === 'name' ? natCmp(a.it.name, b.it.name) * srt.dir : (val(a) - val(b)) * srt.dir || c.items.indexOf(a.it) - c.items.indexOf(b.it));
@@ -2349,7 +2354,7 @@ function assignCheckHTML(c, CG, u) {
       ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
         <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}"${r.miss ? ` title="Missing: ${esc(r.missWho.join(', '))}"` : ''}>${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
         <td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}
-      </tbody></table></div><p class="dim" style="font-size:12.5px;margin:8px 0 0">Missing counts blanks that count as 0 (not EX, and not an exam whose retest has a score). Retests are never missing. ${HEAT_KEY(c)}</p>` : '<div class="muted">No graded points items yet.</div>'}</div>`;
+      </tbody></table></div><p class="dim" style="font-size:12.5px;margin:8px 0 0">Missing counts blanks that count as 0 (not EX, and not an exam whose retest has a score). Retests are never missing. ${HEAT_KEY(c)}</p>` : `<div class="muted">${nAll ? `No ${part ? LT_PARTS[part].toLowerCase() + 's' : 'items'}${grp ? ` in ${esc(grp)} learning targets` : ''}.` : 'No graded points items yet.'}</div>`}</div>`;
 }
 /* Open an item's column on Enter grades, clearing filters that would hide it. */
 function goToColumn(iid) {
@@ -2361,6 +2366,7 @@ function goToColumn(iid) {
 $('#v-course').addEventListener('click', e => {
   const c = cls(); const u = cui(); if (!u) return;
   const ih = e.target.closest('[data-cgi]'); if (ih) { const k = ih.dataset.cgi; if (u.cg.isort?.key === k) u.cg.isort.dir *= -1; else u.cg.isort = {key: k, dir: k === 'name' || k === 'mean' ? 1 : -1}; save(); return renderCourse(); }
+  const ip = e.target.closest('[data-cgip]'); if (ip) { u.cg.ipart = ip.dataset.cgip; save(); return renderCourse(); }
   const ig = e.target.closest('[data-cgig]'); if (ig) { u.cg.igrp = ig.dataset.cgig; save(); return renderCourse(); }
   const gc = e.target.closest('tr[data-gocol]'); if (gc) return goToColumn(gc.dataset.gocol);
   const f = e.target.closest('[data-cgf]'); if (f) { u.cg.filter = f.dataset.cgf; save(); return renderCourse(); }
