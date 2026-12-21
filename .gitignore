@@ -15,6 +15,8 @@
 # OS and editor clutter
 .DS_Store
 Thumbs.db
+# macOS custom folder icon (the file is named "Icon" plus a carriage return)
+Icon?
 
 # Local Claude Code state
 .claude/settings.local.json

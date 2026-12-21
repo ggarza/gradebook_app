@@ -76,7 +76,9 @@ Match the existing code in `index.html`:
 
 ## Testing changes
 
-There is no test suite. Before finishing a change:
+There is no test suite. Fake test classes live in `test-data/` (a weighted class and learning-target classes early and late in the semester; see its README). Load them with Restore from backup → merge. The backups themselves are git-ignored and stay local.
+
+Before finishing a change:
 
 1. Open the file in a browser (Chrome or Edge) — from disk and, if relevant, via a local static server (`python3 -m http.server`) to mimic Pages.
 2. Check the browser console for errors.
