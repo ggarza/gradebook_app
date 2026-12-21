@@ -1236,8 +1236,20 @@ function toast(msg, opt = {}) {
     const b = document.createElement('button'); b.className = 'btn small'; b.textContent = opt.action.label;
     b.onclick = () => { t.classList.remove('on'); opt.action.fn(); }; t.appendChild(b);
   }
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), opt.action || opt.link ? 10000 : 4500);
+  clearTimeout(toastT); toastT = setTimeout(() => toastOff(t), opt.action || opt.link ? 10000 : 4500);
 }
+/* Hide the toast; with the window in the background, without the fade: Safari can leave an open dialog painted wrong (garbled until
+   clicked) when the fade runs while another app is in front, e.g. after a download. */
+function toastOff(t) {
+  if (document.hasFocus()) { t.classList.remove('on'); return; }
+  t.style.transition = 'none'; t.classList.remove('on'); void t.offsetWidth; t.style.transition = '';
+}
+/* Back in front: make open dialogs paint again (the same Safari problem, from anything that changed while in the background). */
+function repaintDialogs() {
+  for (const d of document.querySelectorAll('dialog[open]')) { d.style.transform = 'translateZ(0)'; requestAnimationFrame(() => requestAnimationFrame(() => { d.style.transform = ''; })); }
+}
+window.addEventListener('focus', repaintDialogs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) repaintDialogs(); });
 function openDialog({title, body, buttons, wide, onOpen, onClose}) {
   const d = document.createElement('dialog');
   if (wide) d.style.maxWidth = 'min(' + (wide === true ? 900 : wide) + 'px,95vw)';
