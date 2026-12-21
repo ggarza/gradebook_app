@@ -9,6 +9,7 @@ A gradebook for an instructor teaching several classes: fast grade entry, a weig
 - `index.html` — the whole app: HTML, CSS and JavaScript in one file. No build step, no dependencies.
 - `sw.js` — the service worker that lets the page work offline once it has been opened online.
 - `manifest.webmanifest`, `icon.svg`, `icon-180.png`, `icon-192.png`, `icon-512.png` — app icons and the manifest that makes the site installable. `icon.svg` is the source; the PNGs are drawn from the same shapes (blue grid, green check on `#0e1015`, content kept inside the central 80% so maskable crops don't cut it). The tab favicon is the same design inlined as a `data:` URI in `index.html` so it also shows when opened from disk. If the design changes, update all of them together.
+- `preview/index.html` — the shareable preview (`<site>/preview/`): sample classes with made-up students, saved under `gradebook-v1:preview`, then the app opened with `?preview`. Its data is the one copy of student-shaped data that is committed, so it must stay obviously fake (no real names, emails, links or the instructor's details). To refresh it, rebuild it from the `test-data/` backups, check it for anything real, and keep the empty `me` fields and the `https://example.com/retest-signup` link.
 - `gradebook-spec.md` — the specification. It describes every feature, the data model and the wording conventions. **Read it before changing behavior, and update it in the same change** whenever behavior, data shape or UI text it describes changes.
 
 ## Hosting: GitHub Pages
@@ -30,7 +31,7 @@ The app is served as a static page from GitHub Pages (repository root, default b
 
 ### Storage and origin (important)
 
-- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. Never rename these keys or change the stored shape without a migration that reads the old form.
+- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. The preview (`?preview`) uses the same names with `:preview` after `gradebook-v1` and must never touch the real keys. Never rename these keys or change the stored shape without a migration that reads the old form.
 - `localStorage` is per **origin**. Every project site under `<user>.github.io` shares one origin, so other apps hosted there (for example the Attendance app) can see and collide with these keys. Keep every key prefixed with `gradebook-v1`, and never clear storage wholesale (`localStorage.clear()` is forbidden).
 - Data saved while the file was opened from disk is a different origin and does **not** carry over to the Pages site. Moving between them is done with Download backup → Restore from backup (merge). Don't try to "fix" this in code.
 - Nothing is ever uploaded. Don't add analytics, telemetry, remote logging, fonts from Google, or any network request that could carry student data.

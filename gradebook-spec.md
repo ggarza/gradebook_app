@@ -64,6 +64,7 @@ Successor to the Gradebook CSV Editor (learning-target, Pass/Fail). Borrows the 
 - Item categories are automatic from the name ("Quiz 3" → Quiz) and editable; every category used by a points item gets a row in the course-grade setup (weight 0 until set). The Exam category is detected automatically for the at-risk rule. An item can also have **no category** (`cat` = ''): the default for new comment items (dialog and import) and display-only formula columns; points items keep the automatic category. Without a category a points item doesn't count once weights are set (Set up class shows “doesn't count”, its column tooltip says so, and choosing it warns); without weights it still counts in total points. A counting formula always has a category. Uncategorized items get a **No category** chip on Enter grades and Export, and are grouped under “No category” in menus.
 - **History** (`hist[classId]`): every grade and note change as `{t, s, i, k (g/n), a (from), z (to), src, sn, in, bt?, bl?}`: time, student, item, before, after, how (typed, undo, redo, import, merge, restore, revert, move), the student's and item's names at the time, and a batch id and label for changes made together. The most recent 5,000 per class. Kept outside the class, so restoring a class never erases it; included in backups (merged by time on restore); left out of automatic copies to save room. If storage fills, the oldest half is trimmed first.
 - **Other keys:** `gradebook-v1:auto` (automatic copies), `gradebook-v1:unreadable` (data set aside, last 3).
+- **Preview keys:** in preview mode the same three keys get `:preview` after `gradebook-v1` (`gradebook-v1:preview`, `gradebook-v1:preview:auto`, `gradebook-v1:preview:unreadable`); the real keys are never read or written there (see Preview).
 - Saves automatically (debounced) and on closing the tab. Changes from another tab of the app reload automatically (UI-only changes are ignored). Requests persistent storage.
 
 ## Layout
@@ -251,6 +252,14 @@ If the saved data can't be parsed, it is copied to `gradebook-v1:unreadable` and
 - Ctrl/⌘+Z undo; Ctrl/⌘+Shift+Z or Ctrl+Y redo; Ctrl/⌘+S download a backup; Ctrl/⌘+B export overlay; Ctrl/⌘+I import overlay; **Ctrl/⌘+E** opens the class's Brightspace export page in a new tab (from any tab, and over the ⌘I and ⌘B overlays but not other dialogs; the first time it asks for the address, “Save and open”, in the same kind of dialog as the import page link).
 - Esc closes the top pop-up (dialog, summary, history, ⌘B and ⌘I overlays, import preview), even if focus has left it; in a search box with text, the first Esc clears the search.
 - Alt+1–7 switch tabs; ← → step through items on Statistics; in the formula box, ↑↓ / Enter / Tab / Esc work the suggestions; Alt+K Columns menu (Enter grades); Alt+C Class menu; `?` lists shortcuts.
+
+## Preview
+
+A shareable demo at `<site>/preview/` (from disk: `preview/index.html`), with made-up sample classes: a weighted class (Fake weighted class (MATH 0000)), and the same learning-target class early and late in the semester (Fake learning-target class (early semester) / (late semester)). Instructor name, office and office hours are blank; the retest link is `https://example.com/retest-signup`.
+
+- `preview/index.html` holds the sample data. On a visit it saves it under `gradebook-v1:preview` if nothing is there yet (earlier preview changes are kept), then opens the app with `?preview`. With `?reset` it first removes the three preview keys. If the browser won't save, it says so and offers to open the preview empty.
+- The app in preview mode (`?preview` in the address) uses the preview keys only, so the real gradebook in the same browser is untouched; everything else works as usual.
+- Marked as a preview: an amber **Preview** tag next to the app name, the same size as it; “Preview · ” at the start of the window title; the header's save state reads “Preview · saved in this browser only”; and a bar under the tabs: “**Preview with made-up students and grades.** Try anything: changes are saved only in this browser, apart from the real gradebook.” with **Start over with the sample classes** (asks first, then puts the sample classes back) and **Open the real gradebook**. With no sample classes loaded the bar reads “**Preview.** The sample classes aren't loaded in this browser.” with **Load the sample classes**. The unreadable-data and automatic-copies messages take the bar's place when they apply.
 
 ## Later (not built)
 

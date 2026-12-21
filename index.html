@@ -18,6 +18,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 a{color:var(--accent)}
 .top{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--panel);flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;margin-right:6px}
+.pvtag{font-size:17px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#1a1405;background:var(--amber);padding:1px 10px;border-radius:6px}
+.banner.preview{background:#2b2412;font-size:14px}.banner.preview b{color:#ffd77a}
 .clsWrap{display:flex;align-items:center;gap:8px}
 .lbl{color:var(--muted);font-size:12px;letter-spacing:.04em}
 select,input[type=text],input[type=number],input[type=search],input[type=email],textarea{background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;outline:none}
@@ -280,6 +282,7 @@ details summary{cursor:pointer}
 <body>
 <header class="top">
   <div class="brand"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="7" width="20" height="18" rx="3" fill="none" stroke="#5b9dff" stroke-width="2.2"/><path d="M6 13h20M13 7v18" stroke="#5b9dff" stroke-width="2.2"/><path d="M16.5 19.5l2.5 2.5 4.5-5" fill="none" stroke="#3ecf8e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Gradebook</span></div>
+  <span id="pvTag" class="pvtag" title="Sample classes with made-up students" hidden>Preview</span>
   <label class="clsWrap"><span class="lbl">Class</span><select id="classSel" title="Switch class (Alt+C)"></select></label>
   <div class="grow"></div>
   <span id="saveState" class="savestate"></span>
@@ -334,7 +337,9 @@ details summary{cursor:pointer}
 <script>
 'use strict';
 /* ================= Basics ================= */
-const KEY = 'gradebook-v1', AUTO_KEY = KEY + ':auto', BAD_KEY = KEY + ':unreadable';
+/* Preview (?preview, reached from preview/): sample classes kept under their own keys, so the real gradebook in the same browser is never touched. */
+const PREVIEW = new URLSearchParams(location.search).has('preview');
+const KEY = PREVIEW ? 'gradebook-v1:preview' : 'gradebook-v1', AUTO_KEY = KEY + ':auto', BAD_KEY = KEY + ':unreadable';
 const VIEWS = ['grades', 'course', 'stats', 'emails', 'setup', 'bs', 'data'];
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1326,6 +1331,7 @@ function setSaveState() {
   if (saveErr) { el.classList.add('bad'); el.textContent = '⚠ Not saved'; return; }
   if (!DB.classes.length) { el.textContent = ''; return; }
   const stale = DB.editsSinceBackup > 0 && (!DB.lastBackupAt || Date.now() - DB.lastBackupAt > 7 * 86400000);
+  if (PREVIEW) { el.textContent = 'Preview · saved in this browser only'; return; }
   el.textContent = 'Saved in this browser · ' + (DB.lastBackupAt ? 'backed up ' + ago(DB.lastBackupAt) : 'no backup yet');
   if (stale) { el.classList.add('warn'); el.title = `Download a backup (${CMD}S)`; el.onclick = () => setView('data'); }
 }
@@ -1342,11 +1348,27 @@ function renderBanner() {
     h = `<span>There's no gradebook in this browser right now, but there are automatic copies (the latest from ${esc(fmtDate(last.at))}).</span>
       <button class="btn small" data-ban="autos">Show automatic copies</button><span class="grow"></span><button class="btn small ghost" data-ban="off">Dismiss</button>`;
   }
+  b.classList.toggle('preview', PREVIEW && !h);
+  if (PREVIEW && !h) h = previewBannerHTML();
   b.innerHTML = h; b.hidden = !h;
+}
+/* Preview: the app file and the sample-data page, as links that work on GitHub Pages and from disk. */
+const appURL = () => location.protocol === 'file:' ? location.pathname.replace(/[^/]*$/, 'index.html') : location.pathname;
+const previewURL = q => location.pathname.replace(/[^/]*$/, 'preview/') + (location.protocol === 'file:' ? 'index.html' : '') + (q ? '?' + q : '');
+function previewBannerHTML() {
+  return DB.classes.length
+    ? `<span><b>Preview with made-up students and grades.</b> Try anything: changes are saved only in this browser, apart from the real gradebook.</span><span class="grow"></span>
+      <button class="btn small" data-ban="pvreset">Start over with the sample classes</button><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`
+    : `<span><b>Preview.</b> The sample classes aren't loaded in this browser.</span><span class="grow"></span>
+      <a class="btn small" href="${esc(previewURL())}">Load the sample classes</a><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`;
 }
 $('#banner').addEventListener('click', async e => {
   const a = e.target.closest('[data-ban]')?.dataset.ban; if (!a) return;
   if (a === 'off') { BANNER_OFF = true; renderBanner(); }
+  else if (a === 'pvreset') {
+    if (!(await confirmDlg('Start over', 'Put the sample classes back as they were? Everything you changed in this preview is replaced.', 'Start over', true))) return;
+    clearTimeout(saveTimer); saveTimer = null; location.href = previewURL('reset');
+  }
   else if (a === 'autos') { setView('data'); setTimeout(() => $('#autoCard')?.scrollIntoView({block: 'start'}), 30); }
   else if (a === 'bad') { const l = badList(); const x = l[l.length - 1]; if (x) download(`Gradebook unreadable data ${today()}.txt`, x.raw, 'text/plain'); }
   else if (a === 'fresh') {
@@ -1362,7 +1384,7 @@ function renderClassSel() {
   sel.innerHTML = (list.length ? list.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') : '<option value="">No classes yet</option>')
     + '<option disabled>──────────</option><option value="__manage">Rename or manage classes…</option>';
   sel.value = DB.cur || '';
-  const c = cls(); document.title = c ? c.name + ' · Gradebook' : 'Gradebook';
+  const c = cls(); document.title = (PREVIEW ? 'Preview · ' : '') + (c ? c.name + ' · Gradebook' : 'Gradebook');
 }
 function switchClass(id) {
   if (id === DB.cur) return;
@@ -5980,6 +6002,7 @@ $('#keysBtn').addEventListener('click', keysDialog);
 /* ================= Start ================= */
 snapshot('day');
 setInterval(() => { setSaveState(); if (lastSnapDay !== today()) { saveNow(); } }, 60000);
+$('#pvTag').hidden = !PREVIEW;
 loadUI(); renderClassSel(); setSaveState(); renderBanner(); setView(DB.ui.view || 'grades');
 /* Offline support and installing as an app when served over http(s) (GitHub Pages); opened from disk, browsers refuse both. */
 if (/^https?:$/.test(location.protocol)) {
