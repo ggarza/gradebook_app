@@ -542,6 +542,11 @@ function syncCats(c) {
   for (const it of c.items) if (it.type === 'num' && it.cat && !G.cats.some(k => k.name === it.cat)) G.cats.push({id: uid(), name: it.cat, weight: 0, drop: 0, mode: 'equal'});
   if (!G.risk.examCat && !G.risk.examSet) { const k = G.cats.find(x => /exam|test|midterm/i.test(x.name)); if (k) { G.risk.examCat = k.name; G.risk.exam = true; G.risk.examSet = true; } }
 }
+/* History is kept only for classes that still exist or are in Recently deleted: once a class is gone for good, so is its history. */
+function pruneHist(d) {
+  const keepIds = new Set([...d.classes.map(c => c.id), ...d.bin.filter(x => x.kind === 'class').map(x => x.data.cls.id)]);
+  for (const k of Object.keys(d.hist)) if (!keepIds.has(k) || !Array.isArray(d.hist[k])) delete d.hist[k];
+}
 function migrate(d) {
   const b = blankDB();
   for (const k in b) if (d[k] === undefined || d[k] === null && k !== 'cur' && k !== 'work' && k !== 'lastBackupAt') d[k] = b[k];
@@ -550,8 +555,7 @@ function migrate(d) {
   const cut = Date.now() - 30 * 864e5; d.bin = (d.bin || []).filter(x => x && x.at > cut);
   d.editsSinceBackup ||= 0;
   d.hist = d.hist && typeof d.hist === 'object' ? d.hist : {};
-  const keepIds = new Set([...d.classes.map(c => c.id), ...d.bin.filter(x => x.kind === 'class').map(x => x.data.cls.id)]);
-  for (const k of Object.keys(d.hist)) if (!keepIds.has(k) || !Array.isArray(d.hist[k])) delete d.hist[k];
+  pruneHist(d);
   fixTemplates(d);
   // once: put {special} above "Office hours:" in every saved template and the draft (removing it later is respected)
   if (!d.tplSpecial) { for (const t of d.templates) t.body = addSpecial(t.body || ''); if (d.work && d.work.body) d.work.body = addSpecial(d.work.body); d.tplSpecial = 1; }
@@ -656,7 +660,15 @@ function storageFull(measure) {
 /* Sizes as the browser stores them (2 bytes a character). */
 const fmtSize = chars => { const b = chars * 2; return b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB'; };
 
-/* Automatic copies: one at the start of each day (last 7), plus one before each restore or import (last 5). */
+/* Automatic copies: one at the start of each day the app is used (the last 2 such days), plus one before each restore or import
+   (the last 2). Few, because each copy repeats the whole gradebook (without history) and the browser's storage for the site is small. */
+const AUTO_KEEP = {day: 2, before: 2};
+/* Drops the oldest copies of each kind beyond AUTO_KEEP; true if any were dropped. */
+function pruneAuto(list) {
+  let gone = false;
+  for (const kind in AUTO_KEEP) { const of = list.filter(x => x.kind === kind); for (const x of of.slice(0, Math.max(0, of.length - AUTO_KEEP[kind]))) { list.splice(list.indexOf(x), 1); gone = true; } }
+  return gone;
+}
 function autoList() { try { const l = JSON.parse(store().getItem(AUTO_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
 function writeAuto(list) {
   for (;;) {
@@ -672,13 +684,11 @@ function snapshot(kind, label, data) {
   const list = autoList(), now = Date.now();
   if (kind === 'day') {
     const d = today(); lastSnapDay = d;
-    if (list.some(x => x.kind === 'day' && x.day === d)) return;
+    // already made today: only trim copies kept under the older, larger limits
+    if (list.some(x => x.kind === 'day' && x.day === d)) { if (pruneAuto(list)) writeAuto(list.sort((a, b) => a.at - b.at)); return; }
     list.push({id: uid(), kind, day: d, at: now, label: 'Start of ' + fmtDay(now), n, data});
-    const days = list.filter(x => x.kind === 'day'); for (const x of days.slice(0, Math.max(0, days.length - 7))) list.splice(list.indexOf(x), 1);
-  } else {
-    list.push({id: uid(), kind, at: now, label, n, data});
-    const bs = list.filter(x => x.kind === 'before'); for (const x of bs.slice(0, Math.max(0, bs.length - 5))) list.splice(list.indexOf(x), 1);
-  }
+  } else list.push({id: uid(), kind, at: now, label, n, data});
+  pruneAuto(list);
   list.sort((a, b) => a.at - b.at);
   writeAuto(list);
 }
@@ -703,6 +713,20 @@ function setNoteRaw(c, sid, iid, n) {
 }
 /* ---- change history: every grade and note change, kept per class (most recent HIST_MAX), outside the class so restores never erase it ---- */
 const HIST_MAX = 5000;
+/* History may use at most this share of the browser's storage limit for the site (all classes together). Past it, the oldest
+   changes (in any class) are removed, down to 90% of the budget so it doesn't happen again right away. Checked when the app opens. */
+const HIST_SHARE = 0.4;
+function trimHistory() {
+  if (!QUOTA) return 0;
+  const budget = QUOTA * HIST_SHARE, all = []; let total = 0;
+  for (const k in DB.hist) for (const e of DB.hist[k]) { const n = JSON.stringify(e).length + 1; all.push([+e.t || 0, e, n]); total += n; }
+  if (total <= budget) return 0;
+  all.sort((a, b) => a[0] - b[0]);
+  const drop = new Set();
+  for (const [, e, n] of all) { if (total <= budget * 0.9) break; drop.add(e); total -= n; }
+  for (const k in DB.hist) DB.hist[k] = DB.hist[k].filter(e => !drop.has(e));
+  save(); return drop.size;
+}
 const histOf = cid => (DB.hist[cid] ||= []);
 function logCell(c, sid, iid, k, from, to, src, bt, label) {
   from = from || ''; to = to || ''; if (from === to) return;
@@ -2687,7 +2711,7 @@ function historyDialog(opts = {}) {
     }
     const stuOpts = c.students.slice().sort(cmpName).map(x => `<option value="${x.id}" ${st.sid === x.id ? 'selected' : ''}>${esc(plainName(x))}${x.dropped ? ' (dropped)' : ''}</option>`).join('');
     const itOpts = c.items.map(x => `<option value="${x.id}" ${st.iid === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-    $('.dlg-b', d).innerHTML = `<p class="muted" style="margin:0 0 10px">Every grade and note change in ${esc(c.name)}, newest first, kept in this browser (the most recent ${HIST_MAX.toLocaleString()}) and in backups. <b>Revert</b> puts a cell back. <b>Move</b> fixes a grade typed into the wrong student's row or the wrong item: the cell goes back to what it was and the grade goes where it belongs.</p>
+    $('.dlg-b', d).innerHTML = `<p class="muted" style="margin:0 0 10px">Every grade and note change in ${esc(c.name)}, newest first, kept in this browser (the most recent ${HIST_MAX.toLocaleString()}, fewer if the history grows past ${Math.round(HIST_SHARE * 100)}% of the browser's storage for the site) and in backups. <b>Revert</b> puts a cell back. <b>Move</b> fixes a grade typed into the wrong student's row or the wrong item: the cell goes back to what it was and the grade goes where it belongs.</p>
       <div class="filters">
         <label class="ctl">Student <select id="h-s"><option value="">All students</option>${stuOpts}</select></label>
         <label class="ctl">Item <select id="h-i"><option value="">All items</option>${itOpts}</select></label>
@@ -5762,7 +5786,7 @@ function renderData() {
       <td class="r"><button class="btn small" data-d="binrestore">Restore</button> <button class="btn small ghost" data-d="bindel">Delete forever</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Nothing here.</p>'}
    </div>
    <div class="card" id="autoCard"><div class="row"><h2>Automatic copies</h2><div class="grow"></div>${autos.length ? '<button class="btn small ghost" data-d="autodelall">Delete all</button>' : ''}</div>
-    <p class="sub">Kept in this browser without you doing anything: one at the start of each day you use the app (the last 7), and one just before each restore or import (the last 5). Use them to undo a mistake you noticed too late. They live in the same browser, so they don't replace downloaded backups.</p>
+    <p class="sub">Kept in this browser without you doing anything: one at the start of each day you use the app (the last 2 such days), and one just before each restore or import (the last 2). Use them to undo a mistake you noticed too late. They live in the same browser, so they don't replace downloaded backups.</p>
     ${autos.length ? `<div class="tblwrap"><table class="list"><tbody>${autos.map(x => `<tr data-aid="${x.id}"><td><b>${esc(x.label)}</b><div class="dim" style="font-size:12px">${esc(fmtDate(x.at))} · ${plural(x.n, 'class', 'classes')} · ${(x.data.length / 1024).toFixed(0)} KB</div></td>
       <td class="r"><button class="btn small" data-d="autorestore">Restore…</button> <button class="btn small ghost" data-d="autodl">Download</button> <button class="btn small ghost" data-d="autodel">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">None yet. The first one is made tomorrow, or before your next import or restore.</p>'}
     ${bads.length ? `<h3>Data that couldn't be read</h3><p class="dim" style="font-size:12.5px;margin:0 0 6px">Set aside instead of being overwritten. Download it if you need help recovering it.</p><table class="list"><tbody>${bads.map(x => `<tr data-bad="${x.id}"><td>${esc(fmtDate(x.at))}<div class="dim" style="font-size:12px">${esc(x.err)}</div></td><td class="r"><button class="btn small" data-d="baddl">Download</button> <button class="btn small ghost" data-d="baddel">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}
@@ -5798,8 +5822,8 @@ $('#v-data').addEventListener('click', async e => {
   else if (a === 'sheet') downloadSheet();
   else if (a === 'hist') historyDialog();
   else if (a === 'binrestore') restoreBin(tr.dataset.bid);
-  else if (a === 'bindel') { DB.bin = DB.bin.filter(k => k.id !== tr.dataset.bid); save(); renderData(); }
-  else if (a === 'binempty') { if (await confirmDlg('Empty Recently deleted', `Permanently delete ${plural(DB.bin.length, 'item')}?`, 'Empty', true)) { DB.bin = []; save(); renderData(); } }
+  else if (a === 'bindel') { DB.bin = DB.bin.filter(k => k.id !== tr.dataset.bid); pruneHist(DB); save(); renderData(); }
+  else if (a === 'binempty') { if (await confirmDlg('Empty Recently deleted', `Permanently delete ${plural(DB.bin.length, 'item')}?`, 'Empty', true)) { DB.bin = []; pruneHist(DB); save(); renderData(); } }
   else if (a === 'autodel' || a === 'autodelall') {
     const all = a === 'autodelall', list = autoList(), gone = all ? list : list.filter(k => k.id === tr.dataset.aid); if (!gone.length) return;
     if (!(await confirmDlg(all ? 'Delete automatic copies' : 'Delete automatic copy', `${all ? `Delete all ${plural(gone.length, 'automatic copy', 'automatic copies')}` : `Delete <b>${esc(gone[0].label)}</b>`} to free browser storage? Your gradebook itself isn't changed. Download a backup first if you might want to go back to an earlier point.`, 'Delete', true))) return;
@@ -6078,7 +6102,12 @@ snapshot('day');
 setInterval(() => { setSaveState(); if (lastSnapDay !== today()) { saveNow(); } }, 60000);
 $('#pvTag').hidden = !PREVIEW;
 // how full storage is, measured shortly after start so it doesn't slow opening (only once it's large enough to matter)
-setTimeout(() => { STORE_PCT = storageFull(); if (STORE_PCT != null) renderBanner(); }, 1500);
+setTimeout(() => {
+  STORE_PCT = storageFull(); if (STORE_PCT == null) return;
+  const n = trimHistory();
+  if (n) { saveNow(); STORE_PCT = storageFull(); toast(`To leave room in browser storage, the oldest ${plural(n, 'change')} in the change history ${n === 1 ? 'was' : 'were'} removed. Downloaded backups keep their full history.`); }
+  renderBanner();
+}, 1500);
 loadUI(); renderClassSel(); setSaveState(); renderBanner(); setView(DB.ui.view || 'grades');
 /* Offline support and installing as an app when served over http(s) (GitHub Pages); opened from disk, browsers refuse both. */
 if (/^https?:$/.test(location.protocol)) {
