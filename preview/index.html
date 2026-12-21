@@ -30,7 +30,9 @@ const app = location.protocol === 'file:' ? '../index.html?preview' : '../?previ
 try { for (const k of KEYS) localStorage.removeItem(k); } catch {}
 try {
   if (new URLSearchParams(location.search).has('reset')) for (const k of KEYS) sessionStorage.removeItem(k);
-  if (!sessionStorage.getItem(KEY)) sessionStorage.setItem(KEY, JSON.stringify(SAMPLE));
+  // keep earlier preview changes, unless what's saved has no classes (nothing to lose, and the preview would stay empty)
+  let has = false; try { has = JSON.parse(sessionStorage.getItem(KEY)).classes.length > 0; } catch {}
+  if (!has) sessionStorage.setItem(KEY, JSON.stringify(SAMPLE));
   location.replace(app);
 } catch (e) {
   document.getElementById('msg').innerHTML = 'This browser won\'t let the preview save its sample classes (' + String(e.message).replace(/[&<>]/g, '') + '). Try a regular (not private) window, or <a href="' + app + '">open the preview empty</a>.';

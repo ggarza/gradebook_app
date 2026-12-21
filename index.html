@@ -1409,7 +1409,7 @@ function previewBannerHTML() {
     ? `<span><b>Preview with made-up students and grades.</b> Try anything: changes last until you close this tab and never touch the real gradebook.</span><span class="grow"></span>
       <button class="btn small" data-ban="pvreset">Start over with the sample classes</button><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`
     : `<span><b>Preview.</b> The sample classes aren't loaded in this tab.</span><span class="grow"></span>
-      <a class="btn small" href="${esc(previewURL())}">Load the sample classes</a><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`;
+      <a class="btn small" href="${esc(previewURL('reset'))}">Load the sample classes</a><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`;
 }
 $('#banner').addEventListener('click', async e => {
   const a = e.target.closest('[data-ban]')?.dataset.ban; if (!a) return;
@@ -5761,10 +5761,10 @@ function renderData() {
     ${bin.length ? `<div class="tblwrap"><table class="list"><tbody>${bin.map(e => `<tr data-bid="${e.id}"><td><span class="tag">${KIND[e.kind]}</span></td><td><b>${esc(e.label)}</b><div class="dim" style="font-size:12px">${esc(binDetail(e))} · deleted ${esc(fmtDate(e.at))} · ${Math.max(0, 30 - Math.floor((Date.now() - e.at) / 864e5))} days left</div></td>
       <td class="r"><button class="btn small" data-d="binrestore">Restore</button> <button class="btn small ghost" data-d="bindel">Delete forever</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Nothing here.</p>'}
    </div>
-   <div class="card" id="autoCard"><h2>Automatic copies</h2>
+   <div class="card" id="autoCard"><div class="row"><h2>Automatic copies</h2><div class="grow"></div>${autos.length ? '<button class="btn small ghost" data-d="autodelall">Delete all</button>' : ''}</div>
     <p class="sub">Kept in this browser without you doing anything: one at the start of each day you use the app (the last 7), and one just before each restore or import (the last 5). Use them to undo a mistake you noticed too late. They live in the same browser, so they don't replace downloaded backups.</p>
     ${autos.length ? `<div class="tblwrap"><table class="list"><tbody>${autos.map(x => `<tr data-aid="${x.id}"><td><b>${esc(x.label)}</b><div class="dim" style="font-size:12px">${esc(fmtDate(x.at))} · ${plural(x.n, 'class', 'classes')} · ${(x.data.length / 1024).toFixed(0)} KB</div></td>
-      <td class="r"><button class="btn small" data-d="autorestore">Restore…</button> <button class="btn small ghost" data-d="autodl">Download</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">None yet. The first one is made tomorrow, or before your next import or restore.</p>'}
+      <td class="r"><button class="btn small" data-d="autorestore">Restore…</button> <button class="btn small ghost" data-d="autodl">Download</button> <button class="btn small ghost" data-d="autodel">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">None yet. The first one is made tomorrow, or before your next import or restore.</p>'}
     ${bads.length ? `<h3>Data that couldn't be read</h3><p class="dim" style="font-size:12.5px;margin:0 0 6px">Set aside instead of being overwritten. Download it if you need help recovering it.</p><table class="list"><tbody>${bads.map(x => `<tr data-bad="${x.id}"><td>${esc(fmtDate(x.at))}<div class="dim" style="font-size:12px">${esc(x.err)}</div></td><td class="r"><button class="btn small" data-d="baddl">Download</button> <button class="btn small ghost" data-d="baddel">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}
    </div>
    <div class="card"><div class="row"><h2>Change history</h2><div class="grow"></div><button class="btn" data-d="hist" ${c ? '' : 'disabled'}>Open history…</button></div>
@@ -5800,6 +5800,13 @@ $('#v-data').addEventListener('click', async e => {
   else if (a === 'binrestore') restoreBin(tr.dataset.bid);
   else if (a === 'bindel') { DB.bin = DB.bin.filter(k => k.id !== tr.dataset.bid); save(); renderData(); }
   else if (a === 'binempty') { if (await confirmDlg('Empty Recently deleted', `Permanently delete ${plural(DB.bin.length, 'item')}?`, 'Empty', true)) { DB.bin = []; save(); renderData(); } }
+  else if (a === 'autodel' || a === 'autodelall') {
+    const all = a === 'autodelall', list = autoList(), gone = all ? list : list.filter(k => k.id === tr.dataset.aid); if (!gone.length) return;
+    if (!(await confirmDlg(all ? 'Delete automatic copies' : 'Delete automatic copy', `${all ? `Delete all ${plural(gone.length, 'automatic copy', 'automatic copies')}` : `Delete <b>${esc(gone[0].label)}</b>`} to free browser storage? Your gradebook itself isn't changed. Download a backup first if you might want to go back to an earlier point.`, 'Delete', true))) return;
+    writeAuto(list.filter(k => !gone.includes(k))); renderData();
+    // Undo puts them back (they aren't kept in Recently deleted, which would use the same space)
+    toast(all ? `Deleted ${plural(gone.length, 'automatic copy', 'automatic copies')}` : 'Deleted the automatic copy', {action: {label: 'Undo', fn: () => { const l = autoList(); for (const x of gone) if (!l.some(k => k.id === x.id)) l.push(x); l.sort((p, q) => p.at - q.at); writeAuto(l); if (S.view === 'data') renderData(); }}});
+  }
   else if (a === 'autorestore' || a === 'autodl') {
     const ax = autoList().find(k => k.id === tr.dataset.aid); if (!ax) return;
     if (a === 'autodl') download(`Gradebook automatic copy ${new Date(ax.at).toISOString().slice(0, 10)}.json`, JSON.stringify({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data: JSON.parse(ax.data)}, null, 1), 'application/json');
