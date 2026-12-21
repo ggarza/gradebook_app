@@ -337,9 +337,12 @@ details summary{cursor:pointer}
 <script>
 'use strict';
 /* ================= Basics ================= */
-/* Preview (?preview, reached from preview/): sample classes kept under their own keys, so the real gradebook in the same browser is never touched. */
+/* Preview (?preview, reached from preview/): sample classes kept under their own keys in this tab's sessionStorage, so the real gradebook
+   in the same browser is never touched and doesn't lose any of its localStorage space. Called each time (inside try) because a browser
+   that blocks storage throws on access. */
 const PREVIEW = new URLSearchParams(location.search).has('preview');
 const KEY = PREVIEW ? 'gradebook-v1:preview' : 'gradebook-v1', AUTO_KEY = KEY + ':auto', BAD_KEY = KEY + ':unreadable';
+const store = () => PREVIEW ? sessionStorage : localStorage;
 const VIEWS = ['grades', 'course', 'stats', 'emails', 'setup', 'bs', 'data'];
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -560,19 +563,19 @@ function migrate(d) {
   if (!d.classes.find(c => c.id === d.cur)) d.cur = d.classes[0]?.id || null;
   return d;
 }
-function badList() { try { const l = JSON.parse(localStorage.getItem(BAD_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
+function badList() { try { const l = JSON.parse(store().getItem(BAD_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
 /* Data that can't be read is set aside, never overwritten. If even that fails, saving pauses. */
 function keepUnreadable(raw, err) {
   let list = badList(); list.push({id: uid(), at: Date.now(), err, raw});
   while (list.length) {
-    try { localStorage.setItem(BAD_KEY, JSON.stringify(list.slice(-3))); return true; }
+    try { store().setItem(BAD_KEY, JSON.stringify(list.slice(-3))); return true; }
     catch { if (list.length === 1) return false; list = list.slice(1); }
   }
   return false;
 }
 function load() {
   let raw = null;
-  try { raw = localStorage.getItem(KEY); }
+  try { raw = store().getItem(KEY); }
   catch (e) { LOAD_PROBLEM = 'this browser blocked access to its storage (' + e.message + ')'; SAVE_BLOCKED = true; return migrate(blankDB()); }
   if (!raw) return migrate(blankDB());
   try {
@@ -591,12 +594,12 @@ function save() { FGEN++; clearTimeout(saveTimer); saveTimer = setTimeout(saveNo
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   if (SAVE_BLOCKED) { setSaveState(); return; }
-  if (lastSnapDay !== today()) { try { snapshot('day', null, localStorage.getItem(KEY)); } catch {} }
-  try { localStorage.setItem(KEY, JSON.stringify(DB)); saveErr = false; }
+  if (lastSnapDay !== today()) { try { snapshot('day', null, store().getItem(KEY)); } catch {} }
+  try { store().setItem(KEY, JSON.stringify(DB)); saveErr = false; }
   catch (e) {
     // make room by trimming the automatic copies, then try once more
-    try { const l = autoList(); while (l.length > 1) { l.shift(); writeAuto(l); try { localStorage.setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); return; } catch {} } } catch {}
-    try { for (const k in DB.hist) DB.hist[k] = DB.hist[k].slice(-Math.floor(HIST_MAX / 2)); localStorage.setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); toast('Storage was nearly full, so the oldest change history was trimmed. Download a backup.', {warn: true}); return; } catch {}
+    try { const l = autoList(); while (l.length > 1) { l.shift(); writeAuto(l); try { store().setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); return; } catch {} } } catch {}
+    try { for (const k in DB.hist) DB.hist[k] = DB.hist[k].slice(-Math.floor(HIST_MAX / 2)); store().setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); toast('Storage was nearly full, so the oldest change history was trimmed. Download a backup.', {warn: true}); return; } catch {}
     saveErr = true; alert('Saving failed: ' + e.message + '\nDownload a backup from Manage data right away.');
   }
   setSaveState();
@@ -608,13 +611,13 @@ window.addEventListener('storage', e => {
   if (JSON.stringify(nd.classes) === JSON.stringify(DB.classes) && JSON.stringify(nd.templates) === JSON.stringify(DB.templates)) return;
   nd.ui = DB.ui; nd.cur = DB.cur; DB = nd; loadUI(); renderAll(); toast('Updated with changes made in another tab');
 });
-if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if (!PREVIEW && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 /* Automatic copies: one at the start of each day (last 7), plus one before each restore or import (last 5). */
-function autoList() { try { const l = JSON.parse(localStorage.getItem(AUTO_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
+function autoList() { try { const l = JSON.parse(store().getItem(AUTO_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
 function writeAuto(list) {
   for (;;) {
-    try { localStorage.setItem(AUTO_KEY, JSON.stringify(list)); return true; }
+    try { store().setItem(AUTO_KEY, JSON.stringify(list)); return true; }
     catch { if (!list.length) return false; list.shift(); }
   }
 }
@@ -1331,7 +1334,7 @@ function setSaveState() {
   if (saveErr) { el.classList.add('bad'); el.textContent = '⚠ Not saved'; return; }
   if (!DB.classes.length) { el.textContent = ''; return; }
   const stale = DB.editsSinceBackup > 0 && (!DB.lastBackupAt || Date.now() - DB.lastBackupAt > 7 * 86400000);
-  if (PREVIEW) { el.textContent = 'Preview · saved in this browser only'; return; }
+  if (PREVIEW) { el.textContent = 'Preview · saved in this tab only'; return; }
   el.textContent = 'Saved in this browser · ' + (DB.lastBackupAt ? 'backed up ' + ago(DB.lastBackupAt) : 'no backup yet');
   if (stale) { el.classList.add('warn'); el.title = `Download a backup (${CMD}S)`; el.onclick = () => setView('data'); }
 }
@@ -1357,9 +1360,9 @@ const appURL = () => location.protocol === 'file:' ? location.pathname.replace(/
 const previewURL = q => location.pathname.replace(/[^/]*$/, 'preview/') + (location.protocol === 'file:' ? 'index.html' : '') + (q ? '?' + q : '');
 function previewBannerHTML() {
   return DB.classes.length
-    ? `<span><b>Preview with made-up students and grades.</b> Try anything: changes are saved only in this browser, apart from the real gradebook.</span><span class="grow"></span>
+    ? `<span><b>Preview with made-up students and grades.</b> Try anything: changes last until you close this tab and never touch the real gradebook.</span><span class="grow"></span>
       <button class="btn small" data-ban="pvreset">Start over with the sample classes</button><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`
-    : `<span><b>Preview.</b> The sample classes aren't loaded in this browser.</span><span class="grow"></span>
+    : `<span><b>Preview.</b> The sample classes aren't loaded in this tab.</span><span class="grow"></span>
       <a class="btn small" href="${esc(previewURL())}">Load the sample classes</a><a class="btn small ghost" href="${esc(appURL())}">Open the real gradebook</a>`;
 }
 $('#banner').addEventListener('click', async e => {
@@ -5739,7 +5742,7 @@ $('#v-data').addEventListener('click', async e => {
     else startRestore({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data: JSON.parse(ax.data)}, `Automatic copy: ${ax.label}`, 'replace');
   }
   else if (a === 'baddl') { const bx = badList().find(k => k.id === tr.dataset.bad); if (bx) download(`Gradebook unreadable data ${new Date(bx.at).toISOString().slice(0, 10)}.txt`, bx.raw, 'text/plain'); }
-  else if (a === 'baddel') { if (await confirmDlg('Delete unreadable data', 'Delete this copy of the data that couldn\'t be read? It can\'t be recovered afterwards.', 'Delete', true)) { const l = badList().filter(k => k.id !== tr.dataset.bad); try { localStorage.setItem(BAD_KEY, JSON.stringify(l)); } catch {} renderData(); renderBanner(); } }
+  else if (a === 'baddel') { if (await confirmDlg('Delete unreadable data', 'Delete this copy of the data that couldn\'t be read? It can\'t be recovered afterwards.', 'Delete', true)) { const l = badList().filter(k => k.id !== tr.dataset.bad); try { store().setItem(BAD_KEY, JSON.stringify(l)); } catch {} renderData(); renderBanner(); } }
 });
 $('#v-data').addEventListener('change', e => {
   const t = e.target; if (!t.dataset.cname) return;
