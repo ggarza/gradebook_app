@@ -2330,14 +2330,21 @@ function assignRows(c, CG) {
   });
 }
 function assignCheckHTML(c, CG, u) {
-  const rows = assignRows(c, CG); u.cg.isort ||= {key: 'mean', dir: 1};
+  let rows = assignRows(c, CG); u.cg.isort ||= {key: 'mean', dir: 1};
+  // learning-target classes: filter by the targets' group (Core, Supplementary, …); All also lists items that aren't target parts
+  const grpOf = r => r.it.lt ? ltGroupOf(c, r.it.lt) : '';
+  const grps = isLT(c) ? c.grading.lt.groups.filter(g => rows.some(r => grpOf(r) === g)) : [];
+  const grp = grps.includes(u.cg.igrp) ? u.cg.igrp : '';
+  const chips = grps.length ? `<div class="chips" style="margin:2px 0 8px">${['', ...grps].map(g => { const n = g ? rows.filter(r => grpOf(r) === g).length : rows.length;
+    return `<button class="chip ${grp === g ? 'on' : ''}" data-cgig="${esc(g)}" title="${esc(g ? `Parts of ${g} learning targets: ${plural(n, 'item')}` : `Every graded item: ${plural(n, 'item')}`)}">${esc(g || 'All')}</button>`; }).join('')}</div>` : '';
+  if (grp) rows = rows.filter(r => grpOf(r) === grp);
   const srt = u.cg.isort, ar = k => srt.key === k ? `<span class="arrow">${srt.dir > 0 ? '▲' : '▼'}</span>` : '';
   const val = r => srt.key === 'name' ? null : srt.key === 'mean' ? r.mean ?? 1e9 : r[srt.key];
   rows.sort((a, b) => srt.key === 'name' ? natCmp(a.it.name, b.it.name) * srt.dir : (val(a) - val(b)) * srt.dir || c.items.indexOf(a.it) - c.items.indexOf(b.it));
   const nFlag = rows.filter(r => r.flags.length).length;
   return `<div class="card"><div class="row"><h2>Check assignments</h2><span class="muted">${plural(rows.length, 'graded item')}${nFlag ? ` · <span class="warn">${nFlag} to look at</span>` : ''}</span></div>
     <p class="sub">Every points item someone has a score on, worst class average first. Click an item to open its column in Enter grades.</p>
-    ${rows.length ? `<div class="tblwrap"><table class="list"><thead><tr>
+    ${chips}${rows.length ? `<div class="tblwrap"><table class="list"><thead><tr>
       <th class="sortable" data-cgi="name">Item${ar('name')}</th><th>Category</th><th class="sortable r" data-cgi="mean">Class average${ar('mean')}</th><th class="sortable r" data-cgi="n">Graded${ar('n')}</th><th class="sortable r" data-cgi="miss">Missing${ar('miss')}</th><th class="sortable r" data-cgi="low" title="Scores below the passing percentage (${passPct(c)}%)">Below passing${ar('low')}</th><th>Look at</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
         <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}"${r.miss ? ` title="Missing: ${esc(r.missWho.join(', '))}"` : ''}>${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
@@ -2354,6 +2361,7 @@ function goToColumn(iid) {
 $('#v-course').addEventListener('click', e => {
   const c = cls(); const u = cui(); if (!u) return;
   const ih = e.target.closest('[data-cgi]'); if (ih) { const k = ih.dataset.cgi; if (u.cg.isort?.key === k) u.cg.isort.dir *= -1; else u.cg.isort = {key: k, dir: k === 'name' || k === 'mean' ? 1 : -1}; save(); return renderCourse(); }
+  const ig = e.target.closest('[data-cgig]'); if (ig) { u.cg.igrp = ig.dataset.cgig; save(); return renderCourse(); }
   const gc = e.target.closest('tr[data-gocol]'); if (gc) return goToColumn(gc.dataset.gocol);
   const f = e.target.closest('[data-cgf]'); if (f) { u.cg.filter = f.dataset.cgf; save(); return renderCourse(); }
   const sh = e.target.closest('[data-cgs]'); if (sh) { u.cg.sort = click1(u.cg.sort, sh.dataset.cgs); save(); return renderCourse(); }
