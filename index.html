@@ -205,7 +205,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 /* The app's own tooltip (see Tooltips in UI helpers): quick, and anywhere over the element. */
 .tipbox{position:fixed;z-index:70;max-width:380px;background:#232a37;color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font-size:12.5px;line-height:1.4;white-space:pre-line;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;transition:opacity .08s;margin:0;inset:auto}
 .tipbox.on{opacity:1}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);opacity:0;pointer-events:none;background:#232a37;border:1px solid var(--line2);padding:10px 14px;border-radius:10px;display:flex;gap:12px;align-items:center;transition:.18s;max-width:86vw;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);opacity:0;pointer-events:none;background:#232a37;border:1px solid var(--line2);padding:10px 14px;border-radius:10px;display:flex;gap:12px;align-items:center;transition:.18s;will-change:transform,opacity;max-width:86vw;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 .toast.on{opacity:1;transform:translateX(-50%);pointer-events:auto}
 .toast.warn{border-color:#7a5f17;background:#2b2412}
 .dropov{position:fixed;inset:0;background:rgba(14,16,21,.88);border:3px dashed var(--accent);display:none;align-items:center;justify-content:center;font-size:22px;font-weight:700;z-index:60;pointer-events:none}
@@ -1237,18 +1237,23 @@ function toast(msg, opt = {}) {
     b.onclick = () => { t.classList.remove('on'); opt.action.fn(); }; t.appendChild(b);
   }
   clearTimeout(toastT); toastT = setTimeout(() => toastOff(t), opt.action || opt.link ? 10000 : 4500);
+  if (dl !== document.body) setTimeout(repaintDialogs, 250);   // shown over a dialog: paint the dialog whole once it has faded in
 }
 /* Hide the toast; with the window in the background, without the fade: Safari can leave an open dialog painted wrong (garbled until
    clicked) when the fade runs while another app is in front, e.g. after a download. */
 function toastOff(t) {
+  if (t.closest('dialog')) setTimeout(repaintDialogs, 250);
   if (document.hasFocus()) { t.classList.remove('on'); return; }
   t.style.transition = 'none'; t.classList.remove('on'); void t.offsetWidth; t.style.transition = '';
 }
-/* Back in front: make open dialogs paint again (the same Safari problem, from anything that changed while in the background). */
+/* Make open dialogs paint again when the window goes to the back or comes to the front. Safari repaints parts of an inactive
+   window (scrollbars, checkboxes, the focused button) and can leave the dialog garbled behind another app; after its update
+   (a moment later) the dialog is painted whole. */
 function repaintDialogs() {
   for (const d of document.querySelectorAll('dialog[open]')) { d.style.transform = 'translateZ(0)'; requestAnimationFrame(() => requestAnimationFrame(() => { d.style.transform = ''; })); }
 }
 window.addEventListener('focus', repaintDialogs);
+window.addEventListener('blur', () => { repaintDialogs(); setTimeout(repaintDialogs, 120); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) repaintDialogs(); });
 function openDialog({title, body, buttons, wide, onOpen, onClose}) {
   const d = document.createElement('dialog');
