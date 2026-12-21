@@ -554,7 +554,7 @@ function migrate(d) {
   d.me = {...b.me, ...(d.me || {})}; d.ui = {...b.ui, ...(d.ui || {})}; d.ui.cls ||= {};
   const cut = Date.now() - 30 * 864e5; d.bin = (d.bin || []).filter(x => x && x.at > cut);
   d.editsSinceBackup ||= 0;
-  d.hist = d.hist && typeof d.hist === 'object' ? d.hist : {};
+  d.hist = unpackHist(d.hist && typeof d.hist === 'object' ? d.hist : {});
   pruneHist(d);
   fixTemplates(d);
   // once: put {special} above "Office hours:" in every saved template and the draft (removing it later is respected)
@@ -580,6 +580,63 @@ function keepUnreadable(raw, err) {
   }
   return false;
 }
+/* ---- compact history in storage ----
+   In the browser's storage each class's history is saved as {v: 2, d, e}: d is a table of the strings entries repeat (student and
+   item ids, batch ids, how the change was made), and each entry is a list:
+   [time since the previous entry, student #, item #, k, before, after, how #, student name, item name, batch #, batch label, other fields].
+   A name is null when it's the same as in the previous entry for that student (or item), a batch label after the first entry of its
+   batch; trailing nulls are left off. Loading turns it back into complete entries, so in memory and in backups history keeps its
+   ordinary form. Older saved history (an array of entries) loads as is. */
+const HF = ['t', 's', 'i', 'k', 'a', 'z', 'src', 'sn', 'in', 'bt', 'bl'];
+function packHist(hist) {
+  const out = {};
+  for (const k in hist) {
+    const d = [], ix = new Map(), ref = v => { if (!ix.has(v)) { ix.set(v, d.length); d.push(v); } return ix.get(v); };
+    const sn = new Map(), inn = new Map(), bl = new Map(); let prev = 0;
+    out[k] = {v: 2, d, e: hist[k].map(x => {
+      const t = +x.t || 0, r = [t - prev, ref(x.s), ref(x.i), x.k, x.a, x.z, ref(x.src),
+        x.sn == null || sn.get(x.s) === x.sn ? null : x.sn, x.in == null || inn.get(x.i) === x.in ? null : x.in,
+        x.bt ? ref(x.bt) : null, !x.bt || x.bl == null || bl.get(x.bt) === x.bl ? null : x.bl];
+      prev = t;
+      if (x.sn != null) sn.set(x.s, x.sn); if (x.in != null) inn.set(x.i, x.in); if (x.bt && x.bl != null) bl.set(x.bt, x.bl);
+      // fields this format doesn't know, and a batch label without a batch (not made by the app), are kept as they are
+      const more = Object.fromEntries(Object.entries(x).filter(([f]) => !HF.includes(f) || (f === 'bl' && !x.bt && x.bl != null))); if (Object.keys(more).length) { while (r.length < 11) r.push(null); r.push(more); }
+      while (r.length > 7 && r[r.length - 1] == null) r.pop();
+      return r;
+    })};
+  }
+  return out;
+}
+function unpackHist(hist) {
+  for (const k in hist) {
+    const h = hist[k], sn = new Map(), inn = new Map(), bl = new Map();
+    // older form: complete entries (names may still be left out after an earlier entry, the first compact form)
+    if (Array.isArray(h)) {
+      for (const e of h) {
+        if (!e || typeof e !== 'object') continue;
+        if (e.sn == null) { if (sn.has(e.s)) e.sn = sn.get(e.s); } else sn.set(e.s, e.sn);
+        if (e.in == null) { if (inn.has(e.i)) e.in = inn.get(e.i); } else inn.set(e.i, e.in);
+        if (e.bt) { if (e.bl == null) { if (bl.has(e.bt)) e.bl = bl.get(e.bt); } else bl.set(e.bt, e.bl); }
+      }
+      continue;
+    }
+    if (!h || h.v !== 2 || !Array.isArray(h.d) || !Array.isArray(h.e)) continue;   // unknown: pruneHist drops it
+    let t = 0;
+    hist[k] = h.e.filter(Array.isArray).map(r => {
+      t += +r[0] || 0;
+      const e = {t, s: h.d[r[1]], i: h.d[r[2]], k: r[3], a: r[4] ?? '', z: r[5] ?? '', src: h.d[r[6]]};
+      e.sn = r[7] ?? sn.get(e.s); e.in = r[8] ?? inn.get(e.i);
+      if (e.sn == null) delete e.sn; else sn.set(e.s, e.sn);
+      if (e.in == null) delete e.in; else inn.set(e.i, e.in);
+      if (r[9] != null) { e.bt = h.d[r[9]]; const l = r[10] ?? bl.get(e.bt); if (l != null) { e.bl = l; bl.set(e.bt, l); } }
+      return r[11] && typeof r[11] === 'object' ? {...r[11], ...e} : e;
+    });
+  }
+  return hist;
+}
+/* The gradebook as saved in the browser (history compacted). */
+const serialize = () => JSON.stringify({...DB, hist: packHist(DB.hist)});
+let OLD_HIST = false;
 function load() {
   let raw = null;
   try { raw = store().getItem(KEY); }
@@ -588,6 +645,8 @@ function load() {
   try {
     const d = JSON.parse(raw);
     if (!d || typeof d !== 'object' || !Array.isArray(d.classes)) throw new Error('the saved data isn\'t in the expected format');
+    // history saved in the older form is saved again in the compact one once the app has started
+    OLD_HIST = !!d.hist && Object.values(d.hist).some(Array.isArray);
     return migrate(d);
   } catch (e) {
     LOAD_PROBLEM = e.message;
@@ -602,11 +661,11 @@ function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   if (SAVE_BLOCKED) { setSaveState(); return; }
   if (lastSnapDay !== today()) { try { snapshot('day', null, store().getItem(KEY)); } catch {} }
-  try { store().setItem(KEY, JSON.stringify(DB)); saveErr = false; }
+  try { store().setItem(KEY, serialize()); saveErr = false; }
   catch (e) {
     // make room by trimming the automatic copies, then try once more
-    try { const l = autoList(); while (l.length > 1) { l.shift(); writeAuto(l); try { store().setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); return; } catch {} } } catch {}
-    try { for (const k in DB.hist) DB.hist[k] = DB.hist[k].slice(-Math.floor(HIST_MAX / 2)); store().setItem(KEY, JSON.stringify(DB)); saveErr = false; setSaveState(); toast('Storage was nearly full, so the oldest change history was trimmed. Download a backup.', {warn: true}); return; } catch {}
+    try { const l = autoList(); while (l.length > 1) { l.shift(); writeAuto(l); try { store().setItem(KEY, serialize()); saveErr = false; setSaveState(); return; } catch {} } } catch {}
+    try { for (const k in DB.hist) DB.hist[k] = DB.hist[k].slice(-Math.floor(HIST_MAX / 2)); store().setItem(KEY, serialize()); saveErr = false; setSaveState(); toast('Storage was nearly full, so the oldest change history was trimmed. Download a backup.', {warn: true}); return; } catch {}
     saveErr = true; alert('Saving failed: ' + e.message + '\nDownload a backup from Manage data right away.');
   }
   setSaveState();
@@ -752,7 +811,9 @@ const HIST_SHARE = 0.4;
 function trimHistory() {
   if (!QUOTA) return 0;
   const budget = QUOTA * HIST_SHARE, all = []; let total = 0;
-  for (const k in DB.hist) for (const e of DB.hist[k]) { const n = JSON.stringify(e).length + 1; all.push([+e.t || 0, e, n]); total += n; }
+  // sizes as stored (compacted)
+  const P = packHist(DB.hist);
+  for (const k in DB.hist) { total += JSON.stringify(P[k].d).length; DB.hist[k].forEach((e, j) => { const n = JSON.stringify(P[k].e[j]).length + 1; all.push([+e.t || 0, e, n]); total += n; }); }
   if (total <= budget) return 0;
   all.sort((a, b) => a[0] - b[0]);
   const drop = new Set();
@@ -5798,7 +5859,7 @@ const KIND = {item: 'Grade item', student: 'Student', class: 'Class', template: 
 function storageHTML() {
   const u = storageUse(); if (!u) return '';
   const q = storageLimit(), pct = q ? Math.min(1, u.total / q) : null; STORE_PCT = pct;
-  const L = x => JSON.stringify(x ?? null).length, hist = L(DB.hist), bin = L(DB.bin), cl = L(DB.classes), rest = Math.max(0, u.app - hist - bin - cl);
+  const L = x => JSON.stringify(x ?? null).length, hist = L(packHist(DB.hist)), bin = L(DB.bin), cl = L(DB.classes), rest = Math.max(0, u.app - hist - bin - cl);
   const nAuto = autoList().length, cls = pct == null ? '' : pct >= 0.95 ? ' bad' : pct >= STORE_WARN ? ' warn' : '';
   const row = (label, n, sub) => n ? `<tr${sub ? ' class="sub"' : ''}><td>${label}</td><td class="r">${fmtSize(n)}</td></tr>` : '';
   return `<p style="margin:0"><b>${fmtSize(u.total)}</b> used${q ? ` of about ${fmtSize(q)} (${Math.round(pct * 100)}%)` : ''}</p>
@@ -6150,6 +6211,7 @@ $('#keysBtn').addEventListener('click', keysDialog);
 snapshot('day');
 setInterval(() => { setSaveState(); if (lastSnapDay !== today()) { saveNow(); } }, 60000);
 $('#pvTag').hidden = !PREVIEW;
+if (OLD_HIST) save();
 // how full storage is, measured shortly after start so it doesn't slow opening (only once it's large enough to matter)
 setTimeout(async () => {
   await compactAuto();

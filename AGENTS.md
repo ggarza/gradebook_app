@@ -10,6 +10,7 @@ A gradebook for an instructor teaching several classes: fast grade entry, a weig
 - `sw.js` — the service worker that lets the page work offline once it has been opened online.
 - `manifest.webmanifest`, `icon.svg`, `icon-180.png`, `icon-192.png`, `icon-512.png` — app icons and the manifest that makes the site installable. `icon.svg` is the source; the PNGs are drawn from the same shapes (blue grid, green check on `#0e1015`, content kept inside the central 80% so maskable crops don't cut it). The tab favicon is the same design inlined as a `data:` URI in `index.html` so it also shows when opened from disk. If the design changes, update all of them together.
 - `preview/index.html` — the shareable preview (`<site>/preview/`): sample classes with made-up students, saved in the tab's `sessionStorage` under `gradebook-v1:preview` (never `localStorage`, so it can't use up the real gradebook's space), then the app opened with `?preview`. Its data is the one copy of student-shaped data that is committed, so it must stay obviously fake (no real names, emails, links or the instructor's details). To refresh it, rebuild it from the `test-data/` backups, check it for anything real, and keep the empty `me` fields and the `https://example.com/retest-signup` link.
+- `tests/` — automated tests that run the app's own code in Node (no browser, no packages): `harness.js` (starts the app with in-memory storage, makes obviously fake data, a tiny test runner) and `*.test.js` files. Run one with `node tests/storage.test.js` (Node 18+).
 - `gradebook-spec.md` — the specification. It describes every feature, the data model and the wording conventions. **Read it before changing behavior, and update it in the same change** whenever behavior, data shape or UI text it describes changes.
 
 ## Hosting: GitHub Pages
@@ -31,7 +32,7 @@ The app is served as a static page from GitHub Pages (repository root, default b
 
 ### Storage and origin (important)
 
-- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. The storage meter writes `gradebook-v1:probe` for a moment to measure the browser's limit and removes it right away. The preview (`?preview`) uses the same names with `:preview` after `gradebook-v1`, in `sessionStorage` (the Storage section's `store()`), and must never touch the real keys. Never rename these keys or change the stored shape without a migration that reads the old form.
+- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. The storage meter writes `gradebook-v1:probe` for a moment to measure the browser's limit and removes it right away. The preview (`?preview`) uses the same names with `:preview` after `gradebook-v1`, in `sessionStorage` (the Storage section's `store()`), and must never touch the real keys. Never rename these keys or change the stored shape without a migration that reads the old form. History is saved in a compact form (`packHist` / `unpackHist` in the Storage section); in memory and in backups it's always complete.
 - `localStorage` is per **origin**. Every project site under `<user>.github.io` shares one origin, so other apps hosted there (for example the Attendance app) can see and collide with these keys. Keep every key prefixed with `gradebook-v1`, and never clear storage wholesale (`localStorage.clear()` is forbidden).
 - Data saved while the file was opened from disk is a different origin and does **not** carry over to the Pages site. Moving between them is done with Download backup → Restore from backup (merge). Don't try to "fix" this in code.
 - Nothing is ever uploaded. Don't add analytics, telemetry, remote logging, fonts from Google, or any network request that could carry student data.
@@ -77,9 +78,22 @@ Match the existing code in `index.html`:
 
 ## Testing changes
 
-There is no test suite. Fake test classes live in `test-data/` (a weighted class and learning-target classes early and late in the semester; see its README). Load them with Restore from backup → merge. The backups themselves are git-ignored and stay local.
+### Automated tests (required for some changes)
 
-Before finishing a change:
+Any change to how data is **saved, loaded, converted, compressed, trimmed, restored, merged or kept in storage** (the Storage section, `migrate` / `fixClass`, history, automatic copies, backups and restores, the preview's storage) must come with tests in `tests/`, in the same change:
+
+- Add or update tests in `tests/storage.test.js`, or a new `tests/<topic>.test.js` that uses `tests/harness.js`.
+- Cover the ordinary path and the edge cases: older saved data still loading, odd or damaged data, renames and deletions, restore and merge, another tab, storage limits, and a reload after saving (what's saved must load back exactly).
+- Run every test file (`for f in tests/*.test.js; do node "$f" || break; done`) and make sure all pass before finishing. To check that a new test really guards the change, break the code on purpose once and confirm the test fails, then put it back.
+- Tests use only made-up data built in the test (`fakeData`, `fakeHistory`): never real rosters, and not the git-ignored `test-data/` backups, so they run for anyone.
+
+Other changes don't need automated tests, but adding them is welcome when a change is easy to get subtly wrong.
+
+### Manual checks
+
+Fake test classes live in `test-data/` (a weighted class and learning-target classes early and late in the semester; see its README). Load them with Restore from backup → merge. The backups themselves are git-ignored and stay local.
+
+Before finishing a change (after the automated tests, where they apply):
 
 1. Open the file in a browser (Chrome or Edge) — from disk and, if relevant, via a local static server (`python3 -m http.server`) to mimic Pages.
 2. Check the browser console for errors.
