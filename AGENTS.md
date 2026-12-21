@@ -31,7 +31,7 @@ The app is served as a static page from GitHub Pages (repository root, default b
 
 ### Storage and origin (important)
 
-- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. The preview (`?preview`) uses the same names with `:preview` after `gradebook-v1`, in `sessionStorage` (the Storage section's `store()`), and must never touch the real keys. Never rename these keys or change the stored shape without a migration that reads the old form.
+- Data lives in `localStorage` under `gradebook-v1`, `gradebook-v1:auto` and `gradebook-v1:unreadable`. The storage meter writes `gradebook-v1:probe` for a moment to measure the browser's limit and removes it right away. The preview (`?preview`) uses the same names with `:preview` after `gradebook-v1`, in `sessionStorage` (the Storage section's `store()`), and must never touch the real keys. Never rename these keys or change the stored shape without a migration that reads the old form.
 - `localStorage` is per **origin**. Every project site under `<user>.github.io` shares one origin, so other apps hosted there (for example the Attendance app) can see and collide with these keys. Keep every key prefixed with `gradebook-v1`, and never clear storage wholesale (`localStorage.clear()` is forbidden).
 - Data saved while the file was opened from disk is a different origin and does **not** carry over to the Pages site. Moving between them is done with Download backup → Restore from backup (merge). Don't try to "fix" this in code.
 - Nothing is ever uploaded. Don't add analytics, telemetry, remote logging, fonts from Google, or any network request that could carry student data.

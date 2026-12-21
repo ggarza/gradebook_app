@@ -173,6 +173,9 @@ table.list tr.click{cursor:pointer}
 table.list tr.click:hover td{background:var(--panel2)}
 table.list input[type=text]{padding:4px 8px;width:100%;min-width:120px}
 table.list select{padding:4px 6px}
+.meter{height:10px;border-radius:5px;background:var(--panel3);border:1px solid var(--line2);overflow:hidden;margin:8px 0 6px}
+.meter>div{height:100%;background:var(--accent)}.meter.warn>div{background:var(--amber)}.meter.bad>div{background:var(--red)}
+table.stor td{padding:3px 14px 3px 0;font-size:13px}table.stor td.r{text-align:right}table.stor tr.sub td{color:var(--dim);font-size:12px;padding-left:14px}
 .muted{color:var(--muted)}.dim{color:var(--dim)}.warn{color:var(--amber)}.ok{color:var(--green)}.bad{color:var(--red)}
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace;background:var(--panel2);padding:1px 5px;border-radius:5px;border:1px solid var(--line);word-break:break-all}
 .tag{font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
@@ -612,6 +615,46 @@ window.addEventListener('storage', e => {
   nd.ui = DB.ui; nd.cur = DB.cur; DB = nd; loadUI(); renderAll(); toast('Updated with changes made in another tab');
 });
 if (!PREVIEW && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ---- storage use ---- */
+/* What this site keeps in the browser's storage, in characters (key + value, as browsers count them): the gradebook, its automatic
+   copies, data set aside, and other apps on the same site (they share the limit). Only lengths are read from other apps' keys. */
+function storageUse() {
+  const S = store(), u = {app: 0, auto: 0, bad: 0, other: 0, total: 0};
+  try {
+    for (let i = 0; i < S.length; i++) {
+      const k = S.key(i); if (k == null || k === PROBE_KEY) continue;
+      const n = k.length + (S.getItem(k) || '').length;
+      if (k === KEY) u.app += n; else if (k === AUTO_KEY) u.auto += n; else if (k === BAD_KEY) u.bad += n; else u.other += n;
+    }
+  } catch { return null; }
+  u.total = u.app + u.auto + u.bad + u.other; return u;
+}
+/* The browser's limit for this site, in characters. Browsers don't say, so it's measured once per visit: a temporary key is grown
+   until the browser refuses (a binary search), then removed at once; limit = in use + the most that fit. null if it can't be measured. */
+const PROBE_KEY = KEY + ':probe';
+let QUOTA;
+function storageLimit() {
+  if (QUOTA !== undefined) return QUOTA;
+  const S = store(), cap = 20e6; let lo = 0, hi = cap; QUOTA = null;
+  try {
+    S.removeItem(PROBE_KEY);
+    const used = storageUse(); if (!used) return null;
+    while (hi - lo > 16384) { const m = Math.floor((lo + hi) / 2); try { S.setItem(PROBE_KEY, 'x'.repeat(m)); lo = m; } catch { hi = m; } }
+    if (hi < cap) QUOTA = used.total + PROBE_KEY.length + lo;
+  } catch {} finally { try { S.removeItem(PROBE_KEY); } catch {} }
+  return QUOTA;
+}
+const STORE_WARN = 0.8;
+let STORE_PCT = null;
+/* Share of the limit in use (0–1), or null; measures the limit only when the use is large enough to matter (over 1 million characters). */
+function storageFull(measure) {
+  const u = storageUse(); if (!u) return null;
+  if (QUOTA === undefined && !measure && u.total < 1e6) return null;
+  const q = storageLimit(); return q ? Math.min(1, u.total / q) : null;
+}
+/* Sizes as the browser stores them (2 bytes a character). */
+const fmtSize = chars => { const b = chars * 2; return b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB'; };
 
 /* Automatic copies: one at the start of each day (last 7), plus one before each restore or import (last 5). */
 function autoList() { try { const l = JSON.parse(store().getItem(AUTO_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
@@ -1350,6 +1393,9 @@ function renderBanner() {
     const last = autos[autos.length - 1];
     h = `<span>There's no gradebook in this browser right now, but there are automatic copies (the latest from ${esc(fmtDate(last.at))}).</span>
       <button class="btn small" data-ban="autos">Show automatic copies</button><span class="grow"></span><button class="btn small ghost" data-ban="off">Dismiss</button>`;
+  } else if (!BANNER_OFF && (STORE_PCT ?? 0) >= STORE_WARN) {
+    h = `<span>⚠ Browser storage for this site is ${Math.round(STORE_PCT * 100)}% full. When it's full, older automatic copies and change history are trimmed to keep saving. Download a backup, then free some space.</span>
+      <button class="btn small" data-ban="storage">See what's using it</button><span class="grow"></span><button class="btn small ghost" data-ban="off">Dismiss</button>`;
   }
   b.classList.toggle('preview', PREVIEW && !h);
   if (PREVIEW && !h) h = previewBannerHTML();
@@ -1372,6 +1418,7 @@ $('#banner').addEventListener('click', async e => {
     if (!(await confirmDlg('Start over', 'Put the sample classes back as they were? Everything you changed in this preview is replaced.', 'Start over', true))) return;
     clearTimeout(saveTimer); saveTimer = null; location.href = previewURL('reset');
   }
+  else if (a === 'storage') { setView('data'); setTimeout(() => $('#storCard')?.scrollIntoView({block: 'start'}), 30); }
   else if (a === 'autos') { setView('data'); setTimeout(() => $('#autoCard')?.scrollIntoView({block: 'start'}), 30); }
   else if (a === 'bad') { const l = badList(); const x = l[l.length - 1]; if (x) download(`Gradebook unreadable data ${today()}.txt`, x.raw, 'text/plain'); }
   else if (a === 'fresh') {
@@ -5676,10 +5723,25 @@ $('#csvFile').addEventListener('change', async e => { const f = e.target.files[0
 
 /* ================= Manage data view ================= */
 const KIND = {item: 'Grade item', student: 'Student', class: 'Class', template: 'Email template'};
+/* Storage meter: how full the browser's storage for this site is, and what uses it. */
+function storageHTML() {
+  const u = storageUse(); if (!u) return '';
+  const q = storageLimit(), pct = q ? Math.min(1, u.total / q) : null; STORE_PCT = pct;
+  const L = x => JSON.stringify(x ?? null).length, hist = L(DB.hist), bin = L(DB.bin), cl = L(DB.classes), rest = Math.max(0, u.app - hist - bin - cl);
+  const nAuto = autoList().length, cls = pct == null ? '' : pct >= 0.95 ? ' bad' : pct >= STORE_WARN ? ' warn' : '';
+  const row = (label, n, sub) => n ? `<tr${sub ? ' class="sub"' : ''}><td>${label}</td><td class="r">${fmtSize(n)}</td></tr>` : '';
+  return `<p style="margin:0"><b>${fmtSize(u.total)}</b> used${q ? ` of about ${fmtSize(q)} (${Math.round(pct * 100)}%)` : ''}</p>
+    ${q ? `<div class="meter${cls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}" aria-label="Browser storage used"><div style="width:${(pct * 100).toFixed(1)}%"></div></div>` : '<p class="dim" style="margin:4px 0 0;font-size:12.5px">This browser didn\'t let the app measure its storage limit (usually about 5 MB).</p>'}
+    <table class="stor"><tbody>
+     ${row('Gradebook', u.app)}${row('Classes', cl, 1)}${row('Change history', hist, 1)}${row('Recently deleted', bin, 1)}${row('Templates and settings', rest, 1)}
+     ${row(`Automatic copies (${nAuto})`, u.auto)}${row('Data that couldn\'t be read', u.bad)}${row('Other apps on this site', u.other)}
+    </tbody></table>
+    ${pct != null && pct >= STORE_WARN ? `<p class="warn" style="margin:6px 0 0;font-size:13px">Nearly full. When it's full, older automatic copies and change history are trimmed so saving can go on.</p>` : ''}
+    <p class="dim" style="margin:6px 0 10px;font-size:12.5px">To free space: download a backup, then delete classes you've finished with and empty Recently deleted (each automatic copy repeats the classes and Recently deleted).</p>`;
+}
 function renderData() {
   const v = $('#v-data');
   const list = DB.classes.slice().sort((a, b) => natCmp(a.name, b.name));
-  const size = (JSON.stringify(DB).length / 1024).toFixed(0);
   const c = cls(); const autos = autoList().slice().reverse(); const bads = badList();
   const stale = DB.editsSinceBackup && (!DB.lastBackupAt || Date.now() - DB.lastBackupAt > 7 * 86400000);
   const bin = DB.bin.slice().sort((a, b) => b.at - a.at);
@@ -5711,10 +5773,12 @@ function renderData() {
     <p class="sub">A plain CSV of ${c ? '<b>' + esc(c.name) + '</b>' : 'the open class'} for Excel: names, every item (with its maximum in the header), course grade, letter and status. Not for importing into Brightspace.</p>
     <button class="btn" data-d="sheet" ${c && c.items.length ? '' : 'disabled'}>Download spreadsheet CSV</button>
    </div>
-   <div class="card"><h2>Where the data is kept</h2>
-    <p class="sub">Stored in this browser's local storage (${size} KB). Nothing is uploaded anywhere. Opening the app in a different browser, a different Chrome profile, or a private window shows a separate, empty gradebook. Moving the file to another folder keeps the data; clearing the browser's site data erases it, so download a backup regularly.</p>
+   <div class="card" id="storCard"><h2>Where the data is kept</h2>
+    ${storageHTML()}
+    <p class="sub">Stored in this browser's ${PREVIEW ? 'session storage for this tab (preview)' : 'local storage'}. Nothing is uploaded anywhere. Opening the app in a different browser, a different Chrome profile, or a private window shows a separate, empty gradebook. Moving the file to another folder keeps the data; clearing the browser's site data erases it, so download a backup regularly.</p>
     <p class="dim" style="margin:0;font-size:12.5px" id="persistNote"></p>
    </div></div>`;
+  renderBanner();
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => { const el = $('#persistNote'); if (el) el.textContent = p ? 'The browser has marked this storage as persistent (it won\'t be cleared automatically to free space).' : 'The browser may clear this storage if the disk runs very low on space.'; }).catch(() => {});
 }
 $('#v-data').addEventListener('click', async e => {
@@ -6006,6 +6070,8 @@ $('#keysBtn').addEventListener('click', keysDialog);
 snapshot('day');
 setInterval(() => { setSaveState(); if (lastSnapDay !== today()) { saveNow(); } }, 60000);
 $('#pvTag').hidden = !PREVIEW;
+// how full storage is, measured shortly after start so it doesn't slow opening (only once it's large enough to matter)
+setTimeout(() => { STORE_PCT = storageFull(); if (STORE_PCT != null) renderBanner(); }, 1500);
 loadUI(); renderClassSel(); setSaveState(); renderBanner(); setView(DB.ui.view || 'grades');
 /* Offline support and installing as an app when served over http(s) (GitHub Pages); opened from disk, browsers refuse both. */
 if (/^https?:$/.test(location.protocol)) {
