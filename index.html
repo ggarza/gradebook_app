@@ -498,7 +498,7 @@ function fixTemplates(d) {
 let LOAD_PROBLEM = null, SAVE_BLOCKED = false, BANNER_OFF = false;
 function blankDB() {
   return {v: 1, classes: [], cur: null, lastBackupAt: null, editsSinceBackup: 0, bin: [], templates: [], removedStarters: [], tplVersion: 0, tplSpecial: 0, tplRetest: 0, tplOrder: 0,
-    work: null, me: {instructor: '', officehours: '', office: ''}, ui: {view: 'grades', cls: {}}, hist: {}};
+    work: null, me: {instructor: '', officehours: '', office: ''}, ui: {view: 'grades', cls: {}}, hist: {}, histTrim: null};
 }
 function defGrading(c) {
   const cats = []; for (const it of c.items) if (it.type === 'num' && !cats.includes(it.cat)) cats.push(it.cat);
@@ -669,6 +669,38 @@ function pruneAuto(list) {
   for (const kind in AUTO_KEEP) { const of = list.filter(x => x.kind === kind); for (const x of of.slice(0, Math.max(0, of.length - AUTO_KEEP[kind]))) { list.splice(list.indexOf(x), 1); gone = true; } }
   return gone;
 }
+/* Copies are stored gzip-compressed (base64; z: 1), usually a fifth of the size or less. A new copy is written as plain text at once,
+   so nothing is lost if the tab closes, then compressed shortly after; existing plain copies are compressed when the app opens.
+   A compressed copy replaces the plain one only after it decompresses back to exactly the same text. Browsers without
+   CompressionStream keep plain copies. */
+async function gzip64(s) {
+  const buf = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
+  return btoa(bin);
+}
+async function gunzip64(b) {
+  const bin = atob(b), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+/* A copy's data as text (decompressed if needed). */
+const autoData = x => x.z ? gunzip64(x.data) : Promise.resolve(x.data);
+let compacting = null, compactAgain = false;
+function compactAuto() {
+  if (typeof CompressionStream !== 'function' || typeof DecompressionStream !== 'function') return Promise.resolve();
+  if (compacting) { compactAgain = true; return compacting; }
+  compacting = (async () => {
+    do {
+      compactAgain = false;
+      for (const x of autoList().filter(k => !k.z)) {
+        let z; try { z = await gzip64(x.data); if (await gunzip64(z) !== x.data) continue; } catch { return; }
+        // re-read: the list may have changed meanwhile (a new copy, a delete)
+        const list = autoList(), y = list.find(k => k.id === x.id); if (!y || y.z || y.data !== x.data) continue;
+        y.data = z; y.z = 1; writeAuto(list);
+      }
+    } while (compactAgain);
+  })().finally(() => { compacting = null; });
+  return compacting;
+}
 function autoList() { try { const l = JSON.parse(store().getItem(AUTO_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
 function writeAuto(list) {
   for (;;) {
@@ -691,6 +723,7 @@ function snapshot(kind, label, data) {
   pruneAuto(list);
   list.sort((a, b) => a.at - b.at);
   writeAuto(list);
+  setTimeout(compactAuto, 0);
 }
 
 /* ================= Model helpers ================= */
@@ -725,7 +758,7 @@ function trimHistory() {
   const drop = new Set();
   for (const [, e, n] of all) { if (total <= budget * 0.9) break; drop.add(e); total -= n; }
   for (const k in DB.hist) DB.hist[k] = DB.hist[k].filter(e => !drop.has(e));
-  save(); return drop.size;
+  DB.histTrim = {at: Date.now(), n: drop.size}; save(); return drop.size;
 }
 const histOf = cid => (DB.hist[cid] ||= []);
 function logCell(c, sid, iid, k, from, to, src, bt, label) {
@@ -5774,6 +5807,7 @@ function storageHTML() {
      ${row('Gradebook', u.app)}${row('Classes', cl, 1)}${row('Change history', hist, 1)}${row('Recently deleted', bin, 1)}${row('Templates and settings', rest, 1)}
      ${row(`Automatic copies (${nAuto})`, u.auto)}${row('Data that couldn\'t be read', u.bad)}${row('Other apps on this site', u.other)}
     </tbody></table>
+    ${DB.histTrim ? `<p class="dim" style="margin:6px 0 0;font-size:12.5px">The oldest ${plural(DB.histTrim.n, 'change')} in the change history ${DB.histTrim.n === 1 ? 'was' : 'were'} last removed on ${esc(fmtDate(DB.histTrim.at))}, to keep history within ${Math.round(HIST_SHARE * 100)}% of the storage. Downloaded backups keep their full history.</p>` : ''}
     ${pct != null && pct >= STORE_WARN ? `<p class="warn" style="margin:6px 0 0;font-size:13px">Nearly full. When it's full, older automatic copies and change history are trimmed so saving can go on.</p>` : ''}
     <p class="dim" style="margin:6px 0 10px;font-size:12.5px">To free space: download a backup, then delete classes you've finished with and empty Recently deleted (each automatic copy repeats the classes and Recently deleted).</p>`;
 }
@@ -5801,7 +5835,7 @@ function renderData() {
    </div>
    <div class="card" id="autoCard"><div class="row"><h2>Automatic copies</h2><div class="grow"></div>${autos.length ? '<button class="btn small ghost" data-d="autodelall">Delete all</button>' : ''}</div>
     <p class="sub">Kept in this browser without you doing anything: one at the start of each day you use the app (the last 2 such days), and one just before each restore or import (the last 2). Use them to undo a mistake you noticed too late. They live in the same browser, so they don't replace downloaded backups.</p>
-    ${autos.length ? `<div class="tblwrap"><table class="list"><tbody>${autos.map(x => `<tr data-aid="${x.id}"><td><b>${esc(x.label)}</b><div class="dim" style="font-size:12px">${esc(fmtDate(x.at))} · ${plural(x.n, 'class', 'classes')} · ${(x.data.length / 1024).toFixed(0)} KB</div></td>
+    ${autos.length ? `<div class="tblwrap"><table class="list"><tbody>${autos.map(x => `<tr data-aid="${x.id}"><td><b>${esc(x.label)}</b><div class="dim" style="font-size:12px">${esc(fmtDate(x.at))} · ${plural(x.n, 'class', 'classes')} · ${fmtSize(x.data.length)}${x.z ? ' compressed' : ''}</div></td>
       <td class="r"><button class="btn small" data-d="autorestore">Restore…</button> <button class="btn small ghost" data-d="autodl">Download</button> <button class="btn small ghost" data-d="autodel">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">None yet. The first one is made tomorrow, or before your next import or restore.</p>'}
     ${bads.length ? `<h3>Data that couldn't be read</h3><p class="dim" style="font-size:12.5px;margin:0 0 6px">Set aside instead of being overwritten. Download it if you need help recovering it.</p><table class="list"><tbody>${bads.map(x => `<tr data-bad="${x.id}"><td>${esc(fmtDate(x.at))}<div class="dim" style="font-size:12px">${esc(x.err)}</div></td><td class="r"><button class="btn small" data-d="baddl">Download</button> <button class="btn small ghost" data-d="baddel">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}
    </div>
@@ -5847,8 +5881,9 @@ $('#v-data').addEventListener('click', async e => {
   }
   else if (a === 'autorestore' || a === 'autodl') {
     const ax = autoList().find(k => k.id === tr.dataset.aid); if (!ax) return;
-    if (a === 'autodl') download(`Gradebook automatic copy ${new Date(ax.at).toISOString().slice(0, 10)}.json`, JSON.stringify({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data: JSON.parse(ax.data)}, null, 1), 'application/json');
-    else startRestore({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data: JSON.parse(ax.data)}, `Automatic copy: ${ax.label}`, 'replace');
+    let data; try { data = JSON.parse(await autoData(ax)); } catch { toast('This automatic copy couldn\'t be read', {warn: true}); return; }
+    if (a === 'autodl') download(`Gradebook automatic copy ${new Date(ax.at).toISOString().slice(0, 10)}.json`, JSON.stringify({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data}, null, 1), 'application/json');
+    else startRestore({app: 'Gradebook', format: 1, savedAt: new Date(ax.at).toISOString(), data}, `Automatic copy: ${ax.label}`, 'replace');
   }
   else if (a === 'baddl') { const bx = badList().find(k => k.id === tr.dataset.bad); if (bx) download(`Gradebook unreadable data ${new Date(bx.at).toISOString().slice(0, 10)}.txt`, bx.raw, 'text/plain'); }
   else if (a === 'baddel') { if (await confirmDlg('Delete unreadable data', 'Delete this copy of the data that couldn\'t be read? It can\'t be recovered afterwards.', 'Delete', true)) { const l = badList().filter(k => k.id !== tr.dataset.bad); try { store().setItem(BAD_KEY, JSON.stringify(l)); } catch {} renderData(); renderBanner(); } }
@@ -6116,10 +6151,11 @@ snapshot('day');
 setInterval(() => { setSaveState(); if (lastSnapDay !== today()) { saveNow(); } }, 60000);
 $('#pvTag').hidden = !PREVIEW;
 // how full storage is, measured shortly after start so it doesn't slow opening (only once it's large enough to matter)
-setTimeout(() => {
+setTimeout(async () => {
+  await compactAuto();
   STORE_PCT = storageFull(); if (STORE_PCT == null) return;
-  const n = trimHistory();
-  if (n) { saveNow(); STORE_PCT = storageFull(); toast(`To leave room in browser storage, the oldest ${plural(n, 'change')} in the change history ${n === 1 ? 'was' : 'were'} removed. Downloaded backups keep their full history.`); }
+  // trimmed quietly: the storage meter on Manage data says when and how many
+  if (trimHistory()) { saveNow(); STORE_PCT = storageFull(); }
   renderBanner();
 }, 1500);
 loadUI(); renderClassSel(); setSaveState(); renderBanner(); setView(DB.ui.view || 'grades');
