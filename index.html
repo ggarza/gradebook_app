@@ -276,6 +276,7 @@ details summary{cursor:pointer}
 .sum-t tr.cat td{background:var(--panel2);font-weight:600}
 .sum-t .miss{color:var(--amber)}
 .sum-t .dropd{color:var(--dim);text-decoration:line-through}
+.sum-parts{margin-top:10px}.sum-parts summary{font-size:13px;padding:4px 0}
 .sum h3{font-size:14px;margin:16px 0 6px}
 .sum-p{margin:0 0 8px;color:#cfd5df;font-size:13px}.sum-st{width:auto;margin-bottom:6px}.sum-st td,.sum-st th{padding-right:14px}
 .sum ul.em{margin:0;padding-left:18px;font-size:13px;color:#cfd5df}
@@ -3213,6 +3214,13 @@ function summaryInner(c, s, CG, hide = DB.ui.sumHideNew !== false, hideCalc = DB
     const other = c.items.filter(it => !wk.some(k => k.name === it.cat) || it.type !== 'num');
     if (other.some(show)) body += `<tr class="cat"><td>Not in the course grade</td><td></td><td></td><td></td><td></td></tr>` + other.filter(show).map(it => rowFor(it, false)).join('');
   } else body = c.items.filter(show).map(it => rowFor(it, false)).join('');
+  // a learning-target class: the targets' parts (worksheet, exam) repeat the Learning target table, so they're folded away below
+  let parts = '';
+  if (r.lt) {
+    const P = c.items.filter(it => isPF(it) && it.lt && show(it));
+    if (P.length) { body = c.items.filter(it => show(it) && !P.includes(it)).map(it => rowFor(it, false)).join('');
+      parts = `<details class="sum-parts" ${S.sumParts ? 'open' : ''}><summary class="muted">Learning target parts, one by one (${P.length})</summary><table class="sum-t"><thead><tr><th>Item</th><th class="r">Score</th><th class="r">%</th><th class="r">Class avg</th><th>Note</th></tr></thead><tbody>${P.map(it => rowFor(it, false)).join('')}</tbody></table></details>`; }
+  }
   const emails = c.emails.filter(e => e.to.includes(s.id)).slice().reverse();
   return `<div class="sum"><div class="sum-h"><div><h2>${fullName(s)}</h2><div class="sum-sub">${[dispUser(s), s.email, s.orgId].filter(Boolean).map(esc).join(' · ')}${s.dropped ? ' · <b>dropped</b>' : ''}</div></div>
      <div class="sum-cls">${esc(c.name)}<br>${esc(new Date().toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}))}</div></div>
@@ -3225,7 +3233,7 @@ function summaryInner(c, s, CG, hide = DB.ui.sumHideNew !== false, hideCalc = DB
    ${r.reasons.length || r.watch.length || (r.lt && ltNextTxt(c, r)) ? `<ul class="sum-reasons">${[...r.reasons, ...r.watch, ...(r.lt && ltNextTxt(c, r) ? [ltNextTxt(c, r)] : [])].map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
    ${r.lt ? sumMsgHTML(c, s, CG) : ''}
    ${r.lt ? ltSummaryHTML(c, s, skip) : ''}
-   <table class="sum-t"><thead><tr><th>Item</th><th class="r">Score</th><th class="r">%</th><th class="r">Class avg</th><th>Note</th></tr></thead><tbody>${body}</tbody></table>
+   <table class="sum-t"><thead><tr><th>Item</th><th class="r">Score</th><th class="r">%</th><th class="r">Class avg</th><th>Note</th></tr></thead><tbody>${body}</tbody></table>${parts}
    ${emails.length ? `<h3>Emails</h3><ul class="em">${emails.map(e => `<li>${esc(fmtDate(e.at))}: ${esc(e.subject)} <span class="dim">(${e.mode === 'bcc' ? 'BCC' : 'personal'}, ${esc(e.via)})</span></li>`).join('')}</ul>` : ''}
    <p class="sum-foot">Contains student grade information. Keep it private.</p></div>`;
 }
@@ -3255,7 +3263,7 @@ function openSummary(sid, order) {
       ...(isLT(c) ? [{label: '⬇ Tracker PDF', onClick: () => { trackerDownload(c, [stuById(c, cur)]); return false; }}] : []),
       // a learning-target class prints the student's tracker; other classes print this summary
       {label: isLT(c) ? 'Print tracker' : 'Print', onClick: () => { (isLT(c) ? printTrackers : printSummaries)(c, [stuById(c, cur)]); return false; }}, {label: 'Close', primary: true}],
-    onOpen: d => { paint(d); d.addEventListener('change', e => { if (e.target.id === 'sumHide') { DB.ui.sumHideNew = e.target.checked; save(); paint(d); } if (e.target.id === 'sumHideCalc') { DB.ui.sumHideCalc = e.target.checked; save(); paint(d); } }); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
+    onOpen: d => { paint(d); d.addEventListener('toggle', e => { if (e.target.matches('.sum-parts')) S.sumParts = e.target.open; }, true); d.addEventListener('change', e => { if (e.target.id === 'sumHide') { DB.ui.sumHideNew = e.target.checked; save(); paint(d); } if (e.target.id === 'sumHideCalc') { DB.ui.sumHideCalc = e.target.checked; save(); paint(d); } }); d.addEventListener('keydown', e => { if (e.target.matches('input,textarea')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1, d); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1, d); } }); }});
 }
 function printSummaries(c, list) {
   const CG = computeCourse(c);
