@@ -1743,7 +1743,7 @@ function renderFilterUI() {
   $('#missBtn').innerHTML = missLabel(c);
   $('#droppedCtl').hidden = !c.students.some(s => s.dropped);
   $('#showDropped').checked = S.showDropped;
-  $('#moveDone').checked = S.moveDone; $('#across').checked = !!cui()?.across;
+  $('#moveDone').checked = DB.ui.moveDone !== false; $('#across').checked = !!cui()?.across;
 }
 /* ---- move finished students to the bottom ---- */
 let reorderT = null;
