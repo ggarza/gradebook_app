@@ -4803,7 +4803,9 @@ const emHasExam = c => ltTargets(c).some(t => t.items.some(it => it.part === 'ex
 const emHasCoreExam = c => !!ltCoreGroup(c) && ltTargets(c).some(t => t.group === ltCoreGroup(c) && t.items.some(it => it.part === 'exam'));
 function emRetests(c, sid, CG, all = false) {
   const core = ltCoreGroup(c); if (!core && !all) return [];
-  return ltTargets(c).filter(t => all || t.group === core).flatMap(t => {
+  // every group: Core first, then the other groups in their Set up class order (each in item order)
+  const G = c.grading.lt.groups, rank = g => g === core ? -1 : G.includes(g) ? G.indexOf(g) : G.length;
+  return ltTargets(c).filter(t => all || t.group === core).map((t, i) => [t, i]).sort((a, b) => rank(a[0].group) - rank(b[0].group) || a[1] - b[1]).map(x => x[0]).flatMap(t => {
     const ex = t.items.filter(it => it.part === 'exam'), vs = ex.map(it => getG(c, sid, it.id));
     if (!ex.length || vs.every(v => v === 'EX') || vs.some(v => v !== 'EX' && +v >= 1)) return [];
     if (vs.some(v => v === '0')) return [{t, name: t.code, why: 'no credit'}];

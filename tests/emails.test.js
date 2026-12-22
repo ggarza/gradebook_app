@@ -61,6 +61,13 @@ test('{retests}: every target with no exam credit, from any group, with why', ()
   // A: L2 exam ✗ (Core), L3 exam not taken though given (Core), S1 ✗ (Supplementary); S2 excused, N1 has no exam, L1 has credit
   eq(fill(app, c, 'a', 'Retest: {retests}'), 'Retest:\n- L2: Limits graphically (Core, exam: no credit)\n- L3 (Core, exam: not taken)\n- S1 (Supplementary, exam: no credit)');
 });
+test('{retests}: Core targets come first, then the other groups in order, whatever the item order', () => {
+  const app = boot(); const c = ltClass(app);
+  // put the Supplementary items first in the class
+  c.items.sort((a, b) => (a.name[0] === 'S' ? 0 : 1) - (b.name[0] === 'S' ? 0 : 1));
+  c.grading.lt.groups = ['Supplementary', 'Core', 'Non-testing'];
+  eq(fill(app, c, 'a', '{retests}'), '\n- L2: Limits graphically (Core, exam: no credit)\n- L3 (Core, exam: not taken)\n- S1 (Supplementary, exam: no credit)', 'Core first');
+});
 test('{coreretests} still lists only Core targets', () => {
   const app = boot(); const c = ltClass(app);
   eq(fill(app, c, 'a', 'Core: {coreretests}', 'rtcore'), 'Core:\n- L2: Limits graphically (exam: no credit)\n- L3 (exam: not taken)');
