@@ -223,6 +223,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .help h3{margin:14px 0 4px;font-size:14px}
 .help p,.help li{color:#cfd5df}
 .help ul{padding-left:20px;margin:4px 0}
+.help h4{margin:10px 0 4px;font-size:13px;color:var(--muted)}
+.help .fxex li{margin-bottom:6px}.help code.fx{white-space:pre-wrap;word-break:break-word}
 .stats{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 14px}
 .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:110px}
 .stat span{display:block;font-size:12px;color:var(--muted)}
@@ -4289,7 +4291,8 @@ function formulaDialog(id) {
      <p>Start typing a name or a function, or type <code>[</code>, and pick from the suggestions (<kbd>↑</kbd><kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd>). Use item names in brackets, like <code>[Exam 1]</code>, and numbers with + − × ÷ (<code>+ - * /</code>) and <code>^</code>. A category name, like <code>[Quiz]</code>, means every points item in it. <code>[Course grade]</code> is the student's course grade as a percentage (only in a column that doesn't count). Comparisons (<code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code>) give 1 or 0.</p>
      <table class="keys">${FX_HELP.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
      <p>Scores are in points. Blank and EX are skipped by sum, avg, min, max and count; any other math with a blank gives a blank, so use <code>ifblank([Exam 1], 0)</code> to treat a blank as 0. Retests aren't applied automatically: <code>max([Exam 1], [Exam 1 Retest])</code>.</p>
-     <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> · <code>letter([Course grade])</code> (leave Out of blank for text).</p></div></details>`;
+     <p>Examples: <code>max([Exam 1], [Exam 1 Retest])</code> · <code>sum([Quiz])</code> · <code>avg(droplowest(5, [Worksheet]))</code> · <code>min(100, [Exam 2] * 1.1)</code> · <code>if([Final Exam] &gt;= 70, "yes", "no")</code> · <code>letter([Course grade])</code> (leave Out of blank for text).</p>
+     <p>More, with examples for learning-target classes: <b>Help</b> (top right) → Formula columns.</p></div></details>`;
   const draft = d => {
     const max = $('#f-max', d).value.trim(), name = $('#f-name', d).value.trim() || 'New formula';
     const tmp = {...(it || {id: '__fx', retestOf: null}), name, formula: $('#f-fx', d).value, type: max ? 'num' : 'text', max: max ? +max : null, counts: $('#f-counts', d).checked};
@@ -6230,6 +6233,45 @@ function keysDialog() {
     ${r('Drag <b>⠿</b> in Set up class', 'Reorder grade items. With ⠿ focused, <kbd>↑</kbd><kbd>↓</kbd> move one place, <kbd>Home</kbd> <kbd>End</kbd> to the first/last. <kbd>Shift</kbd>+click ↑/↓ moves to the top/bottom.')}
     ${r('<kbd>?</kbd>', 'This list')}</table>`});
 }
+/* Help → Formula columns: how to write a formula, every function, and worked examples for both kinds of class. */
+function formulaHelpHTML() {
+  const ex = (f, d) => `<li><code class="fx">${esc(f)}</code><br>${d}</li>`;
+  return `<p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated for each student from other items. Its cells can't be typed or imported into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. <b>Include in the Brightspace export</b> sends its values too. The dialog shows each student's result, or what's wrong, as you type.</p>
+   <h4>Writing a formula</h4><ul>
+    <li><b>Items</b> by name in brackets: <code>[Exam 1]</code>. A one-word name works without them (<code>Quiz</code>). Case and accents don't matter, and renaming an item updates the formulas that use it. Type <code>[</code> or start a name for suggestions.</li>
+    <li><b>A category</b>, like <code>[Quiz]</code>, is the list of every points item in it (formula columns left out). Use it inside <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code>, <code>count</code> or <code>droplowest</code>.</li>
+    <li><b>Other formula columns</b> can be used by name (so a big formula can be built in steps), but not the column itself, and not two columns that use each other.</li>
+    <li><b>Math:</b> numbers, <code>+ - * /</code>, <code>^</code> (power) and parentheses. <b>Text</b> goes in quotes: <code>"A"</code>.</li>
+    <li><b>Comparisons</b> <code>&lt; &gt; &lt;= &gt;= = &lt;&gt;</code> give 1 (true) or 0 (false); text is compared ignoring case. For “and”, multiply tests: <code>([Exam 1] &gt;= 70) * ([Exam 2] &gt;= 70)</code> is 1 only when both are true. For “or”, add them: <code>([Exam 1] &gt;= 70) + ([Exam 2] &gt;= 70) &gt;= 1</code>.</li>
+    <li><b>Blank and EX:</b> <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code> and <code>count</code> skip them. Any other math with a blank gives a blank, so wrap a score that may be blank in <code>ifblank([Lab 3], 0)</code>. <code>ifnot([Quiz], 0)</code> counts excused scores as 0.</li>
+    <li><b>Credit / no credit items</b> are 1 (✓) or 0 (✗).</li>
+    <li><b>Scores are in points.</b> <code>pct([Exam 1])</code> is a percentage of the item's Out of. Retests aren't applied for you inside a formula: use <code>max([Exam 1], [Exam 1 Retest])</code>.</li>
+    <li><b>[Course grade]</b> is the student's course grade as a percentage. In a learning-target class, it's the cutoff for the student's letter, so <code>letter([Course grade])</code> is the app's letter. Only a column that doesn't count toward the course grade can use it.</li>
+    <li><b>Out of:</b> a number result is points out of it. Leave it blank for a text result (a letter, “yes” / “no”).</li></ul>
+   <h4>Functions</h4><table class="keys">${FX_HELP.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d)}</td></tr>`).join('')}</table>
+   <h4>Examples: weighted classes</h4><ul class="fxex">
+    ${ex('max([Exam 1], [Exam 1 Retest])', 'The better of an exam and its retest (Out of: the exam\'s).')}
+    ${ex('sum([Quiz])', 'Total quiz points so far.')}
+    ${ex('avg(droplowest(2, pct([Quiz])))', 'Quiz average as a percentage without the two lowest (Out of 100).')}
+    ${ex('avg(ifnot([Quiz], 0))', 'Average quiz score with excused quizzes counted as 0 (normally EX is left out).')}
+    ${ex('min(100, [Exam 2] * 1.1)', 'A 10% curve, capped at 100.')}
+    ${ex('ifblank([Lab 3], 0) + ifblank([Lab 4], 0)', 'Two labs added up, a missing one as 0.')}
+    ${ex('count([Homework])', 'How many homework scores the student has.')}
+    ${ex('round(pct([Final Exam]), 0)', 'The final exam as a whole-number percentage.')}
+    ${ex('if(pct([Final Exam]) >= 70, "passed", "below 70")', 'Text by a rule (leave Out of blank).')}
+    ${ex('letter([Course grade])', 'The course letter, e.g. to export it (leave Out of blank).')}</ul>
+   <h4>Examples: learning-target classes</h4>
+   <p>The app works out targets met and the letter by itself (Set up class → Course grade). Formulas like these rebuild the syllabus rules step by step, e.g. to check them, or to see a count as a column.</p><ul class="fxex">
+    ${ex('ifblank([L1 Worksheet], 0) * ifblank([L1 Exam], 0)', 'Target L1 met (Out of 1): 1 only when both parts have credit. Make one per target, named like “L1 met”. A worksheet-only target is just its item.')}
+    ${ex('ifblank(sum([L1 met], [L2 met], [DM5 met]), 0)', 'Core targets met (Out of: how many Core targets there are). One column per group, named like “Core met”.')}
+    ${ex('if(([Core met] >= 9) * ([Supplementary met] >= 8) * ([Non-testing met] >= 5) * (ifblank([WeBWorK], 0) >= 85), "A", if(([Core met] >= 9) * ([Supplementary met] >= 5) * ([Non-testing met] >= 4) * (ifblank([WeBWorK], 0) >= 75), "B", if(([Core met] >= 9) * ([Supplementary met] >= 3) * ([Non-testing met] >= 3) * (ifblank([WeBWorK], 0) >= 65), "C", if(([Core met] + [Supplementary met] >= 10) * (ifblank([WeBWorK], 0) >= 50), "D", "F"))))', 'The letter by the syllabus rules, best letter first (leave Out of blank). Each rule multiplies its tests, so it holds only when all of them do.')}
+    ${ex('if([Syllabus letter] = letter([Course grade]), "yes", "NO")', 'Checks the formula letter against the app\'s (leave Out of blank). Sort by it to find any “NO”.')}</ul>
+   <h4>When a result looks wrong</h4><ul>
+    <li><b>“There's no item or category called …”</b>: check the spelling. A name with spaces needs brackets.</li>
+    <li><b>Blank results</b>: a score in plain math is blank for that student. Use <code>ifblank(…, 0)</code>, or <code>sum</code>, which skips blanks.</li>
+    <li><b>“A category is a list of scores”</b>: wrap it in <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code> or <code>count</code>.</li>
+    <li><b>Hide formula columns</b> you only need now and then: Columns (<kbd>${ALT}K</kbd>) on Enter grades.</li></ul>`;
+}
 function helpDialog() {
   openDialog({title: 'About Gradebook', wide: 720, body: `<div class="help">
    <div class="note" style="margin-top:0">🔒 ${PRIVACY_NOTE}</div>
@@ -6244,7 +6286,7 @@ function helpDialog() {
    <h3>Course grade</h3><p>Each weighted category's average (equal weight per item, or total points) is multiplied by its weight. A blank counts as 0 once any classmate has a score on that item; until then the item is left out. EX never counts. Without weights, the course grade is total points so far.</p>
    <h3>Learning targets</h3><p>For a class graded by learning targets: import the Brightspace export (its <b>Pass/Fail</b> columns come in as <b>credit / no credit</b> items, ✓ or ✗; blank means not attempted). Each item's target code and part come from its name (“DA4a Exam” → target DA4a, exam). In <b>Set up class</b>, choose <b>Learning targets</b> in the Course grade card and check the letter rules, then put each target in a group (Core, Supplementary, Non-testing) in the Learning targets card. A target is met when every part has credit; the letter is the best rule fully met so far, and <b>Next</b> says what the next letter needs. On Course grades, <b>Needs retest</b> marks students short of passing by fewer targets than the At risk rule (2 unless changed), so a retest or resubmission fixes it; <b>Count</b> can show targets met out of those given so far. For a printed two-page checklist per student (descriptions, ◯ worksheet / ☐ exam marks, progress grid, retest QR code), set up <b>Progress tracker</b> in Set up class, then use <b>⬇ Progress trackers</b> on Course grades (one PDF per student, named by email, in a .zip, or one PDF for all).</p>
    <p>On Enter grades, a row of chips picks targets (or a whole group) and Worksheet / Exam. On a credit item, <kbd>1</kbd>, <kbd>C</kbd> or <kbd>Z</kbd> gives credit and <kbd>0</kbd> or <kbd>X</kbd> no credit, moving down (<kbd>Z</kbd> and <kbd>X</kbd> sit side by side). To enter one exam's targets student by student, pick Exam and the targets, and check <b>Enter across →</b>: each mark moves to the student's next column, then the next student; a retest or resubmission just changes the mark. <b>Protect credit</b> asks before a ✓ is taken away. Emails can use {targets}, {unmet} and {next}. <b>Statistics</b> shows course progress (letters, who is one step from the next letter, targets met per group), every target, one target's students with emails for who hasn't met it, and a retest planning table.</p>
-   <h3>Formula columns</h3><p><b>ƒ Add formula column</b> (Set up class → Grade items) adds a column calculated from other items, like <code>max([Exam 1], [Exam 1 Retest])</code>, <code>sum([Quiz])</code> or <code>avg(droplowest(5, [Worksheet]))</code>. <code>[Course grade]</code> is the student's course grade (%), and <code>letter(x)</code> turns a percentage into a letter by the class's cutoffs, e.g. <code>letter([Course grade])</code>. Its cells can't be typed into; they update as grades change. It's shown only, unless you check <b>Count toward the course grade</b>: then it counts in its category in place of the items it uses. Leave <b>Out of</b> blank for a text result. The dialog lists the functions and shows each student's result as you type.</p>
+   <h3>Formula columns</h3>${formulaHelpHTML()}
    <h3>Special text</h3><p><b>Special text</b> (Send emails → Your details) fills <code>{special}</code>, for a note you want in every email for a while (an exam reminder, a room change). It's kept separately for each class, so switching classes shows that class's text. Templates with an office-hours line put it just above that line, and when it's blank it's left out.</p>
    <h3>Your data</h3><p>Everything is saved automatically in this browser on this computer, and nothing is uploaded. Press <b>${CMD}S</b> (or Manage data → Download backup) regularly; the header turns amber after a week without one. Every grade and note change is recorded in <b>History</b> (🕘 under the grid, or <b>H</b>), where any change can be reverted, or moved to the right student or item. The app also keeps automatic copies (one per day for 7 days, and one before every restore or import), a 30-day Recently deleted bin, and never overwrites saved data it can't read.</p></div>`});
 }
