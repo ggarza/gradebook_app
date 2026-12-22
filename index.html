@@ -506,22 +506,46 @@ function defGrading(c) {
   return {cats: cats.map(name => ({id: uid(), name, weight: 0, drop: 0, mode: 'equal'})), cut: {A: 90, B: 80, C: 70, D: 60}, pass: 'C',
     risk: {pct: true, missing: true, missingN: 3, exam: !!exam, examCat: exam, margin: 5, ltBehind: 2}};
 }
+/* A plain object (not null, not a list): what a part of the data must be before its fields are used. */
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/* A list of plain objects, each with a text id that's unique in the list (one is made up where it's missing or repeated). */
+function objList(l) {
+  const seen = new Set();
+  return (Array.isArray(l) ? l : []).filter(isObj).map(x => { if (typeof x.id !== 'string' || !x.id || seen.has(x.id)) x.id = uid(); seen.add(x.id); return x; });
+}
+/* Grades are text (or numbers, in older data) and notes {text}, by student then item: anything else (a damaged backup) is left out. */
+function fixCells(m, ok) {
+  if (!isObj(m)) return {};
+  for (const sid of Object.keys(m)) {
+    if (!isObj(m[sid])) { delete m[sid]; continue; }
+    for (const iid of Object.keys(m[sid])) if (!ok(m[sid][iid])) delete m[sid][iid];
+  }
+  return m;
+}
 function fixClass(c) {
-  c.students ||= []; c.items ||= []; c.g ||= {}; c.mod ||= {}; c.notes ||= {}; c.emails ||= [];
-  c.grading ||= defGrading(c); if (typeof c.special !== 'string') c.special = '';
-  const G = c.grading; G.cats ||= []; G.cut ||= {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C'; G.risk ||= {};
-  G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ltBehind: 2, ltSecure: false, ...G.risk};
-  G.lt ||= {}; if (!Array.isArray(G.lt.groups)) G.lt.groups = [...LT_GROUPS]; if (!G.lt.targets || typeof G.lt.targets !== 'object') G.lt.targets = {};
+  c.students = objList(c.students); c.items = objList(c.items);
+  if (typeof c.name !== 'string') c.name = c.name == null ? '' : String(c.name);
+  for (const it of c.items) if (typeof it.name !== 'string') it.name = it.name == null ? '' : String(it.name);
+  c.g = fixCells(c.g, v => typeof v === 'string' || (typeof v === 'number' && isFinite(v)));
+  c.mod = fixCells(c.mod, v => typeof v === 'number');
+  c.notes = fixCells(c.notes, v => isObj(v) && typeof v.text === 'string');
+  c.emails = (Array.isArray(c.emails) ? c.emails : []).filter(isObj); for (const e of c.emails) if (!Array.isArray(e.to)) e.to = [];
+  if (!isObj(c.grading)) c.grading = defGrading(c); if (typeof c.special !== 'string') c.special = '';
+  const G = c.grading; G.cats = (Array.isArray(G.cats) ? G.cats : []).filter(isObj); if (!isObj(G.cut)) G.cut = {A: 90, B: 80, C: 70, D: 60}; G.pass ||= 'C';
+  G.risk = {pct: true, missing: true, missingN: 3, exam: false, examCat: '', margin: 5, ltBehind: 2, ltSecure: false, ...(isObj(G.risk) ? G.risk : {})};
+  if (!isObj(G.lt)) G.lt = {}; if (!Array.isArray(G.lt.groups)) G.lt.groups = [...LT_GROUPS]; if (!isObj(G.lt.targets)) G.lt.targets = {};
+  for (const k of Object.keys(G.lt.targets)) if (!isObj(G.lt.targets[k])) delete G.lt.targets[k];
   if (G.style !== 'targets') G.style = 'weighted';
-  if (!G.lt.rules || typeof G.lt.rules !== 'object') G.lt.rules = ltDefRules();
-  for (const l of LETTERS) { const r = G.lt.rules[l] ||= {}; if (!r.min || typeof r.min !== 'object') r.min = {}; r.combo ??= null; r.ww ??= null; }
+  if (!isObj(G.lt.rules)) G.lt.rules = ltDefRules();
+  for (const l of LETTERS) { if (!isObj(G.lt.rules[l])) G.lt.rules[l] = {}; const r = G.lt.rules[l]; if (!isObj(r.min)) r.min = {}; r.combo ??= null; r.ww ??= null; }
   if (!Array.isArray(G.lt.combo)) G.lt.combo = ['Core', 'Supplementary'];
-  const H = G.lt.handout ||= {}; for (const k of ['title', 'term', 'link', 'hw']) if (typeof H[k] !== 'string') H[k] = ''; for (const k of ['fam', 'glab']) if (!H[k] || typeof H[k] !== 'object') H[k] = {};
+  if (!isObj(G.lt.handout)) G.lt.handout = {};
+  const H = G.lt.handout; for (const k of ['title', 'term', 'link', 'hw']) if (typeof H[k] !== 'string') H[k] = ''; for (const k of ['fam', 'glab']) if (!isObj(H[k])) H[k] = {};
   // the class's own wording of the tracker / email messages (see TMSG): only strings are kept
-  if (!H.msg || typeof H.msg !== 'object') H.msg = {};
-  for (const v of ['tracker', 'email']) { const o = H.msg[v]; H.msg[v] = {}; if (o && typeof o === 'object') for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) H.msg[v][k] = t; }
+  if (!isObj(H.msg)) H.msg = {};
+  for (const v of ['tracker', 'email']) { const o = H.msg[v]; H.msg[v] = {}; if (isObj(o)) for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) H.msg[v][k] = t; }
   // the same for a weighted class's email message (see WMSG)
-  { const o = G.wmsg; G.wmsg = {}; if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) G.wmsg[k] = t; }
+  { const o = G.wmsg; G.wmsg = {}; if (isObj(o)) for (const [k, t] of Object.entries(o)) if (typeof t === 'string' && t.trim()) G.wmsg[k] = t; }
   // a retest points to a points item that isn't itself a retest (older data has no retestOf). A link to a deleted item is kept,
   // so restoring the original from Recently deleted brings it back; until then the retest counts as an ordinary item.
   for (const it of c.items) {
@@ -544,17 +568,24 @@ function syncCats(c) {
 }
 /* History is kept only for classes that still exist or are in Recently deleted: once a class is gone for good, so is its history. */
 function pruneHist(d) {
-  const keepIds = new Set([...d.classes.map(c => c.id), ...d.bin.filter(x => x.kind === 'class').map(x => x.data.cls.id)]);
+  const keepIds = new Set([...d.classes.map(c => c.id), ...d.bin.filter(x => x.kind === 'class').map(x => x.data?.cls?.id)]);
   for (const k of Object.keys(d.hist)) if (!keepIds.has(k) || !Array.isArray(d.hist[k])) delete d.hist[k];
 }
 function migrate(d) {
   const b = blankDB();
   for (const k in b) if (d[k] === undefined || d[k] === null && k !== 'cur' && k !== 'work' && k !== 'lastBackupAt') d[k] = b[k];
-  d.v = 1; d.classes = d.classes.filter(c => c && typeof c === 'object'); d.classes.forEach(fixClass);
-  d.me = {...b.me, ...(d.me || {})}; d.ui = {...b.ui, ...(d.ui || {})}; d.ui.cls ||= {};
-  const cut = Date.now() - 30 * 864e5; d.bin = (d.bin || []).filter(x => x && x.at > cut);
+  // parts damaged or made by hand (a backup from anywhere) are put right or left out, so the app never trips on them
+  d.v = 1; d.classes = objList(d.classes); d.classes.forEach(fixClass);
+  for (const c of d.classes) if (!c.name.trim()) c.name = 'Untitled class';
+  d.me = {...b.me, ...(isObj(d.me) ? d.me : {})}; d.ui = {...b.ui, ...(isObj(d.ui) ? d.ui : {})}; if (!isObj(d.ui.cls)) d.ui.cls = {};
+  // what each kind in Recently deleted holds (see binPut)
+  const BIN_DATA = {class: 'cls', item: 'item', student: 'student', template: 't'};
+  const cut = Date.now() - 30 * 864e5; d.bin = (Array.isArray(d.bin) ? d.bin : []).filter(x => isObj(x) && x.at > cut && isObj(x.data) && isObj(x.data[BIN_DATA[x.kind]]));
+  d.templates = objList(d.templates); for (const t of d.templates) for (const k of ['title', 'subject', 'body']) if (typeof t[k] !== 'string') t[k] = t[k] == null ? '' : String(t[k]);
+  if (!Array.isArray(d.removedStarters)) d.removedStarters = [];
+  if (d.work != null && !isObj(d.work)) d.work = null;
   d.editsSinceBackup ||= 0;
-  d.hist = unpackHist(d.hist && typeof d.hist === 'object' ? d.hist : {});
+  d.hist = unpackHist(isObj(d.hist) ? d.hist : {});
   pruneHist(d);
   fixTemplates(d);
   // once: put {special} above "Office hours:" in every saved template and the draft (removing it later is respected)
@@ -612,8 +643,8 @@ function unpackHist(hist) {
     const h = hist[k], sn = new Map(), inn = new Map(), bl = new Map();
     // older form: complete entries (names may still be left out after an earlier entry, the first compact form)
     if (Array.isArray(h)) {
-      for (const e of h) {
-        if (!e || typeof e !== 'object') continue;
+      hist[k] = h.filter(isObj);
+      for (const e of hist[k]) {
         if (e.sn == null) { if (sn.has(e.s)) e.sn = sn.get(e.s); } else sn.set(e.s, e.sn);
         if (e.in == null) { if (inn.has(e.i)) e.in = inn.get(e.i); } else inn.set(e.i, e.in);
         if (e.bt) { if (e.bl == null) { if (bl.has(e.bt)) e.bl = bl.get(e.bt); } else bl.set(e.bt, e.bl); }
@@ -5331,6 +5362,10 @@ function planImport() {
   const list = c ? c.students : [];
   I.rowFix = {};
   I.match = an.students.map(f => matchStudent(list, f)?.id || null);
+  // a student in more than one row (e.g. two attempts in a quiz app's export): the first row is theirs; the others are listed
+  // with the rows that match no one (skipped unless you choose otherwise), and the file always gets a preview
+  const first = new Set(); I.twice = 0;
+  I.match = I.match.map(id => { if (id && first.has(id)) { I.twice++; return null; } if (id) first.add(id); return id; });
   const used = new Set(I.match.filter(Boolean));
   I.near = an.students.map((f, ri) => {
     if (I.match[ri] || !c || !(f.first || f.last)) return null;
@@ -5369,6 +5404,7 @@ function importNeedsReview() {
   const I = S.imp, c = impClass(I);
   if (!c) return 'it doesn\'t match an existing class';
   const cells = computeImportCells();
+  if (I.twice) return `${plural(I.twice, 'row repeats a student', 'rows repeat a student')} from an earlier row`;
   const unmatched = I.an.students.filter((f, ri) => !sidOf(I, ri)).length;
   if (unmatched) return `${plural(unmatched, 'row')} didn't match a student`;
   if (I.near.some(Boolean)) return 'some names need confirming';
