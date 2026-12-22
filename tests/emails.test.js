@@ -189,4 +189,42 @@ test('Course grade: {item} and {score} give the name and the letter so far', () 
   eq(app.run('(c, CG) => fillOne("{item}: {score}", c, c.students[0], {iid: "course"}, CG)')(c, CG), 'Course grade: D');
 });
 
+/* ---------------- Recipients: Sort ---------------- */
+const order = (app, c, E, CG, it) => app.run('(c, E, CG, it) => emSorted(c, E, CG, it, c.students.filter(s => !s.dropped), nameCmp(gridNameSort())).map(s => s.id).join()')(c, E, CG, it);
+test('Sort: by name by default and for an unknown saved value', () => {
+  const app = boot(); const c = ltClass(app); const CG = app.run('computeCourse')(c);
+  eq(order(app, c, {}, CG, null), 'a,b,c'); eq(order(app, c, {sort: 'nonsense'}, CG, null), 'a,b,c');
+});
+test('Sort: a count, fewest or most first', () => {
+  const app = boot(); const c = ltClass(app); const CG = app.run('computeCourse')(c); const it = app.run('c => emItem(c, {iid: "rt"})')(c);
+  // exams to retest: A 3, B 0, C 2
+  eq(order(app, c, {sort: 'item:asc'}, CG, it), 'b,c,a'); eq(order(app, c, {sort: 'item:desc'}, CG, it), 'a,c,b');
+});
+test('Sort: a credit item puts no credit first, blanks last both ways', () => {
+  const app = boot(); const c = ltClass(app); const CG = app.run('computeCourse')(c); const it = app.run('c => c.items.find(i => i.name === "S1 Exam")')(c);
+  app.run('c => { delete c.g.a.S1_Exam; c.g.c.S1_Exam = "0"; }')(c);   // A blank (first by name), B ✓, C ✗
+  eq(order(app, c, {sort: 'item:asc'}, CG, it), 'c,b,a'); eq(order(app, c, {sort: 'item:desc'}, CG, it), 'b,c,a');
+});
+test('Sort: course grade by letter, then targets met; no letter last', () => {
+  const app = boot(); const c = ltClass(app);
+  c.students.push({id: 'd', first: 'Test', last: 'Learner D', username: 'd', email: '', orgId: '', dropped: false});
+  // B has every exam but no worksheets, so 0 met; A has L1 met
+  const CG = withLetters(app, c, {a: 'C', b: 'C', c: 'F', d: ''});
+  const met = sid => app.run('(CG, sid) => Object.values(CG.res.get(sid).lt.cnt).reduce((t, x) => t + x.met, 0)')(CG, sid);
+  eq(met('a'), 1, 'A met'); eq(met('b'), 0, 'B met');
+  eq(order(app, c, {sort: 'course:asc'}, CG, null), 'c,b,a,d', 'lowest first');
+  eq(order(app, c, {sort: 'course:desc'}, CG, null), 'a,b,c,d', 'highest first');
+  const it = app.run('c => emItem(c, {iid: "course"})')(c);
+  eq(order(app, c, {sort: 'item:asc'}, CG, it), 'c,b,a,d', 'Item: Course grade sorts the same way');
+});
+test('Sort: points items lowest first with blanks last, in a weighted class', () => {
+  const app = boot(); const d = fakeData({students: 4}); const c = app.run('fixClass')(d.classes[0]);
+  app.run('x => { DB.classes.push(x); DB.cur = x.id; }')(c);
+  const ids = c.students.map(s => s.id), q = c.items[0].id;
+  app.run('(c, ids, q) => { c.g[ids[0]] = {[q]: "9"}; c.g[ids[1]] = {[q]: "4"}; c.g[ids[3]] = {[q]: "7"}; }')(c, ids, q);
+  const CG = app.run('computeCourse')(c);
+  const o = (E) => app.run('(c, E, CG) => emSorted(c, E, CG, c.items[0], c.students, nameCmp(gridNameSort())).map(s => s.last).join()')(c, E, CG);
+  eq(o({sort: 'item:asc'}), 'Learner 2,Learner 4,Learner 1,Learner 3'); eq(o({sort: 'item:desc'}), 'Learner 1,Learner 4,Learner 2,Learner 3');
+});
+
 done();
