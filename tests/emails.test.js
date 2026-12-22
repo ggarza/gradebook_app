@@ -154,4 +154,39 @@ test('{retestlink} fills with the class\'s link; without one its line is left ou
   eq(fill(app, c, 'a', 'A\nSign up: {retestlink}\nB'), 'A\nB');
 });
 
+/* ---------------- Item: Course grade (learning-target classes) ---------------- */
+/* The class's results, with each student's letter so far set by the test. */
+function withLetters(app, c, letters) {
+  const CG = app.run('computeCourse')(c);
+  for (const [sid, l] of Object.entries(letters)) { const r = CG.res.get(sid); r.lt.letter = l; r.letter = l || '—'; }
+  return CG;
+}
+test('Course grade: an Item choice in a targets class only', () => {
+  const app = boot(); const c = ltClass(app);
+  eq(app.run('c => emItem(c, {iid: "course"})')(c).name, 'Course grade');
+  const w = app.run('fixClass')(fakeData().classes[0]);
+  eq(app.run('c => emItem(c, {iid: "course"})')(w), null, 'not in a weighted class (it has Course grade below N%)');
+});
+test('Course grade: Below C lists D and F, not A, B, C or no grade yet; No course grade yet lists the rest', () => {
+  const app = boot(); const c = ltClass(app);
+  c.students.push({id: 'd', first: 'Test', last: 'Learner D', username: 'd', email: '', orgId: '', dropped: false},
+    {id: 'e', first: 'Test', last: 'Learner E', username: 'e', email: '', orgId: '', dropped: false},
+    {id: 'f', first: 'Test', last: 'Learner F', username: 'f', email: '', orgId: '', dropped: true});
+  const CG = withLetters(app, c, {a: 'A', b: 'C', c: 'D', d: 'F', e: '', f: 'F'});
+  const groups = E => app.run('(c, E, CG) => { const G = emGroups(c, E, CG); return {below: G.below.map(s => s.id), missing: G.missing.map(s => s.id)}; }')(c, E, CG);
+  let G = groups({iid: 'course', letter: 'C'});
+  eq(G.below.join(), 'c,d', 'below C (a dropped student is left out)'); eq(G.missing.join(), 'e', 'no course grade yet');
+  eq(groups({iid: 'course', letter: 'A'}).below.join(), 'b,c,d', 'below A');
+  eq(groups({iid: 'course', letter: 'D'}).below.join(), 'd', 'below D: F only');
+});
+test('Course grade: Below starts at the passing letter, and a bad saved letter is fixed', () => {
+  const app = boot(); const c = ltClass(app); c.grading.pass = 'B';
+  app.run('c => { DB.ui.cls[c.id] = {em: {letter: "Z"}}; }')(c);
+  eq(app.run('c => emState(c).letter')(c), 'B');
+});
+test('Course grade: {item} and {score} give the name and the letter so far', () => {
+  const app = boot(); const c = ltClass(app); const CG = withLetters(app, c, {a: 'D'});
+  eq(app.run('(c, CG) => fillOne("{item}: {score}", c, c.students[0], {iid: "course"}, CG)')(c, CG), 'Course grade: D');
+});
+
 done();
