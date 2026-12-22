@@ -4759,7 +4759,7 @@ const DETAIL_KEYS = ['instructor', 'officehours', 'office'];
 const DROP_KEYS = [...DETAIL_KEYS, 'special', 'retestlink'];
 const PERSONAL_KEYS = ['score', 'percent', 'course', 'letter', 'missing', 'standing', 'todo', 'targets', 'unmet', 'next', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'retests'];
 const PH = ['first', 'last', 'name', 'class', 'item', 'score', 'max', 'percent', 'course', 'letter', 'missing', 'scores', 'why', 'worksheets', 'coreworksheets', 'coreretests', 'retests', 'standing', 'todo', 'targets', 'unmet', 'next', 'instructor', 'officehours', 'office', 'special', 'retestlink'];
-const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'the course name: Set up class → Progress tracker → Title, the part before its last colon (e.g. MATH 2413 Calculus I); else the class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none” (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retests: 'targets in any group with no exam credit yet (no credit or not taken), one per line with the group (choose Item: Exams to retest)', retestlink: 'this class\'s retest sign-up link (Your details below; its line is left out when there\'s none)', standing: 'where they stand, on lines of their own: in a targets class as on the progress tracker (the passing rule and a line per requirement); in a weighted class the course grade, what passing needs and each weighted category average', todo: 'what they can do now, one per line: in a targets class as on the progress tracker (retest exams, resubmit or turn in worksheets, WeBWorK); in a weighted class missing work, categories below passing and what the next letter needs'};
+const PH_HELP = {first: 'first name', last: 'last name', name: 'full name', class: 'the course name: Set up class → Progress tracker → Title, the part before its last colon (e.g. MATH 2413 Calculus I); else the class name', item: 'the chosen item', score: 'their score on it', max: 'its maximum', percent: 'their % on it', course: 'their course grade %', letter: 'their letter grade', missing: 'their missing items', scores: 'their grades so far: course grade and each weighted category average, or targets met per group and the average (targets classes); left out when there are none', why: 'why they are At risk, Need a retest or are on Watch: a list starting on the next line, one reason per line (the whole line is left out when there is none)', targets: 'learning targets met per group, e.g. Core 9/9 · Supplementary 7/8 (targets classes)', unmet: 'learning targets given and not met yet, or “none”; Core ones marked * (targets classes)', next: 'what the next letter needs, e.g. For an A: 1 more Supplementary (targets classes)', instructor: 'your name', officehours: 'your office hours', office: 'your office', special: 'this class\'s Special text (left out when blank)', worksheets: 'their missing worksheets, one per line with the target\'s name, Core ones marked * (choose Item: Missing worksheets, filter Missing)', coreworksheets: 'their missing worksheets on Core targets, one per line (choose Item: Missing Core worksheets, filter Missing)', coreretests: 'Core targets with no exam credit yet (no credit or not taken), one per line (choose Item: Core exams to retest)', retests: 'targets in any group with no exam credit yet (no credit or not taken), one per line, Core first and marked * (choose Item: Exams to retest)', retestlink: 'this class\'s retest sign-up link (Your details below; its line is left out when there\'s none)', standing: 'where they stand, on lines of their own: in a targets class as on the progress tracker (the passing rule and a line per requirement); in a weighted class the course grade, what passing needs and each weighted category average', todo: 'what they can do now, one per line: in a targets class as on the progress tracker (retest exams, resubmit or turn in worksheets, WeBWorK); in a weighted class missing work, categories below passing and what the next letter needs'};
 const curTpl = () => DB.templates.find(t => t.id === DB.work?.tpl) || null;
 /* Placeholders that only mean something in a learning-targets class (blank, so their line is left out, in a weighted class). */
 const LT_PH = ['targets', 'unmet', 'next', 'worksheets', 'coreworksheets', 'coreretests', 'retests'];
@@ -4814,11 +4814,17 @@ function emRetests(c, sid, CG, all = false) {
 }
 /* What a count column counts for one student: [{name}] (missing items, worksheets, or Core exams to retest). */
 const emCountList = (c, s, id, CG) => id === 'rtcore' || id === 'rt' ? emRetests(c, s.id, CG, id === 'rt') : emMissList(c, CG.res.get(s.id), id);
-const ltLine = t => t.code + (t.name ? ': ' + t.name : t.desc ? ': ' + t.desc : '');
+const ltLine = (t, code = t.code) => code + (t.name ? ': ' + t.name : t.desc ? ': ' + t.desc : '');
+/* In email lists of targets from every group ({retests}, {worksheets}, {unmet}) a Core target's code gets a * (as on the progress
+   tracker), and the list ends with a note saying what it means when one is there. */
+const coreStar = (c, t) => t.code + (ltCoreGroup(c) && t.group === ltCoreGroup(c) ? '*' : '');
+const starNote = c => `(* marks a ${ltCoreGroup(c)} learning target.)`;
+const withStarNote = (c, lines) => lines.length && lines.some(l => /\w\*/.test(l)) ? [...lines, '\n' + starNote(c)] : lines;
 /* {worksheets} / {coreworksheets}: one line per missing worksheet, "- DM2: <target name>" (a list starting on the next line, like {why}). */
 function emWsText(c, r, core) {
   const T = new Map(ltTargets(c).map(t => [ltKey(t.code), t]));
-  return emMissList(c, r, core ? 'wscore' : 'ws').map(it => { const t = T.get(ltKey(it.lt)); return '\n- ' + (t ? (t.name || t.desc ? ltLine(t) : t.code + ' worksheet') : it.name); }).join('');
+  const lines = emMissList(c, r, core ? 'wscore' : 'ws').map(it => { const t = T.get(ltKey(it.lt)), code = t && !core ? coreStar(c, t) : t?.code; return '\n- ' + (t ? (t.name || t.desc ? ltLine(t, code) : code + ' worksheet') : it.name); });
+  return (core ? lines : withStarNote(c, lines)).join('');
 }
 /* One student's value for the chosen item or column: v (as shown), pct (null if none), blank (counts as missing). */
 function emVal(c, s, it, CG) {
@@ -4833,6 +4839,11 @@ function stuScores(c, r) {
   if (r.lt) return r.lt.letter ? ltCountsTxt(c, r) : '';
   if (r.pct == null) return '';
   return [`Course grade ${fmtPct(r.pct)} (${r.letter})`, ...r.cats.filter(x => x.pct != null && +x.k.weight > 0).map(x => `${x.k.name} ${fmtPct(x.pct)}`)].join(' · ');
+}
+/* {unmet}: "L2* Limits graphically, S1 (* marks a Core learning target)", or "none". */
+function emUnmet(c, r) {
+  const l = c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(t => coreStar(c, t) + (t.name ? ' ' + t.name : ''));
+  return !l.length ? 'none' : l.join(', ') + (l.some(x => /\w\*/.test(x)) ? ' ' + starNote(c).replace('.)', ')') : '');
 }
 /* {standing} and {todo}: the progress tracker's message as email text (targets classes). {standing}: the red line, the passing rule
    and a line per requirement; {todo}: one line per step, a note when a * (Core) code appears, or the on-track line. */
@@ -4908,9 +4919,9 @@ function stuMap(c, s, E, CG) {
     missing: r.missing.map(i => i.name).join(', ') || 'none',
     scores: stuScores(c, r), why: whyLines(r).map(x => '\n- ' + x).join(''), worksheets: emWsText(c, r, false), coreworksheets: emWsText(c, r, true),
     coreretests: emRetests(c, s.id, CG).map(x => `\n- ${ltLine(x.t)} (exam: ${x.why})`).join(''),
-    retests: emRetests(c, s.id, CG, true).map(x => `\n- ${ltLine(x.t)} (${x.t.group ? x.t.group + ', ' : ''}exam: ${x.why})`).join(''),
+    retests: withStarNote(c, emRetests(c, s.id, CG, true).map(x => `\n- ${ltLine(x.t, coreStar(c, x.t))} (exam: ${x.why})`)).join(''),
     standing: r.lt ? emStanding(c, s, CG) : emStandingW(c, r), todo: r.lt ? emTodo(c, s, CG) : emTodoW(c, r),
-    targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? c.grading.lt.groups.flatMap(g => r.lt.cnt[g].unmet).map(ltTitle).join(', ') || 'none' : '', next: r.lt ? ltNextTxt(c, r) : '',
+    targets: r.lt ? ltCountsTxt(c, r) : '', unmet: r.lt ? emUnmet(c, r) : '', next: r.lt ? ltNextTxt(c, r) : '',
     ...DB.me, special: (c.special || '').trim(), retestlink: c.grading.lt.handout.link.trim()};
 }
 /* {item: Exam 1}, {score: …}, {percent: …}, {max: …}: a named grade item's value for the student (the name matched like formulas, case

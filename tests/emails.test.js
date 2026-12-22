@@ -56,17 +56,39 @@ function ltClass(app) {
 }
 const fill = (app, c, sid, str, iid = 'rt') => app.run('(c, sid, str, iid) => fillOne(str, c, c.students.find(s => s.id === sid), {iid}, computeCourse(c))')(c, sid, str, iid);
 
-test('{retests}: every target with no exam credit, from any group, with why', () => {
+test('{retests}: every target with no exam credit, from any group, Core ones marked * with the note', () => {
   const app = boot(); const c = ltClass(app);
   // A: L2 exam ✗ (Core), L3 exam not taken though given (Core), S1 ✗ (Supplementary); S2 excused, N1 has no exam, L1 has credit
-  eq(fill(app, c, 'a', 'Retest: {retests}'), 'Retest:\n- L2: Limits graphically (Core, exam: no credit)\n- L3 (Core, exam: not taken)\n- S1 (Supplementary, exam: no credit)');
+  eq(fill(app, c, 'a', 'Retest: {retests}'), 'Retest:\n- L2*: Limits graphically (exam: no credit)\n- L3* (exam: not taken)\n- S1 (exam: no credit)\n(* marks a Core learning target.)');
 });
 test('{retests}: Core targets come first, then the other groups in order, whatever the item order', () => {
   const app = boot(); const c = ltClass(app);
   // put the Supplementary items first in the class
   c.items.sort((a, b) => (a.name[0] === 'S' ? 0 : 1) - (b.name[0] === 'S' ? 0 : 1));
   c.grading.lt.groups = ['Supplementary', 'Core', 'Non-testing'];
-  eq(fill(app, c, 'a', '{retests}'), '\n- L2: Limits graphically (Core, exam: no credit)\n- L3 (Core, exam: not taken)\n- S1 (Supplementary, exam: no credit)', 'Core first');
+  eq(fill(app, c, 'a', '{retests}'), '\n- L2*: Limits graphically (exam: no credit)\n- L3* (exam: not taken)\n- S1 (exam: no credit)\n(* marks a Core learning target.)', 'Core first');
+});
+test('{retests}: with no Core target listed there is no note', () => {
+  const app = boot(); const c = ltClass(app);
+  app.run('c => { c.g.c.L3_Exam = "1"; }')(c);
+  eq(fill(app, c, 'c', '{retests}'), '\n- S2 (exam: not taken)');
+});
+test('{worksheets} marks Core targets with the note; {coreworksheets} has no marks', () => {
+  const app = boot(); const c = ltClass(app);
+  // B has no worksheets; L1 has been given (A turned it in), and the others too
+  const ws = fill(app, c, 'b', '{worksheets}', 'ws');
+  ok(/^\n- L1\* worksheet\n/.test(ws), ws); ok(/\n- S1 worksheet/.test(ws), ws); ok(!/S1\*/.test(ws), 'no star on Supplementary');
+  ok(ws.endsWith('\n(* marks a Core learning target.)'), 'note at the end');
+  const core = fill(app, c, 'b', '{coreworksheets}', 'wscore');
+  ok(core.includes('- L1 worksheet') && !core.includes('*'), core);
+});
+test('{unmet}: Core codes marked, with a short note; "none" when nothing is unmet', () => {
+  const app = boot(); const c = ltClass(app);
+  const u = fill(app, c, 'a', 'Not met: {unmet}', 'rt');
+  ok(/L2\* Limits graphically/.test(u) && /\bS1\b(?!\*)/.test(u), u);
+  ok(u.endsWith(' (* marks a Core learning target)'), u);
+  app.run('c => { for (const it of c.items) c.g.a[it.id] = "1"; }')(c);
+  eq(fill(app, c, 'a', 'Not met: {unmet}', 'rt'), 'Not met: none');
 });
 test('{coreretests} still lists only Core targets', () => {
   const app = boot(); const c = ltClass(app);
@@ -76,7 +98,7 @@ test('{retests}: an exam nobody has taken yet is not listed; with nothing to ret
   const app = boot(); const c = ltClass(app);
   eq(fill(app, c, 'b', 'Hi\n{retests}\nBye'), 'Hi\nBye', 'everything has credit');
   // C hasn't taken L3 or S2, which others have: listed as not taken
-  eq(fill(app, c, 'c', '{retests}'), '\n- L3 (Core, exam: not taken)\n- S2 (Supplementary, exam: not taken)');
+  eq(fill(app, c, 'c', '{retests}'), '\n- L3* (exam: not taken)\n- S2 (exam: not taken)\n(* marks a Core learning target.)');
 });
 test('Item: Exams to retest counts every group; Core exams to retest only Core', () => {
   const app = boot(); const c = ltClass(app);
