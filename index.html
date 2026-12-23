@@ -1387,7 +1387,7 @@ function cui() {
   u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
   u.cols ||= {cats: [], missing: false}; u.cols.lt ||= []; u.hide ||= [];
   delete u.review;   // the old Review class tab
-  u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false;
+  u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false; u.stats.hideLt ??= false;
   u.em ||= {}; const E = u.em; E.filter ||= 'missing'; E.pct ??= 70; E.coursePct ??= null; E.mode ||= 'bcc';
   return u;
 }
@@ -2540,16 +2540,20 @@ function statsStep(d) {
   const i = c.items.indexOf(statsItem(c, u)), j = Math.max(0, Math.min(c.items.length - 1, i + d));
   if (j === i) return; u.stats.iid = c.items[j].id; save(); renderStats();
 }
-/* Statistics: every learning target at a glance (credit on each part, met, partly), the current item's target marked. Click a row to look at its first part. */
+/* Statistics: every learning target at a glance (credit on each part, met, partly), the current item's target marked. Click a row to look at its first part.
+   Hide targets not given yet (remembered per class): leaves out targets no active student has a mark on, except the one being looked at. */
 function ltStatsHTML(c, act, cur, selKey) {
-  const T = ltTargets(c); if (!T.length) return '';
+  const T0 = ltTargets(c); if (!T0.length) return '';
+  const given = t => t.items.some(it => act.some(s => getG(c, s.id, it.id) !== '')), isOn = t => selKey !== undefined ? selKey === 't:' + ltKey(t.code) : t.items.includes(cur);
+  const nNot = T0.filter(t => !given(t)).length, hide = cui().stats.hideLt && nNot, T = hide ? T0.filter(t => given(t) || isOn(t)) : T0;
   const groups = [...c.grading.lt.groups, ''].filter(g => T.some(t => t.group === g));
   const cnt = (t, f) => act.filter(s => f(ltState(c, s.id, t))).length;
   const part = it => { const n = act.filter(s => getG(c, s.id, it.id) === '1').length, z = act.filter(s => getG(c, s.id, it.id) === '0').length; return `<span title="${esc(it.name)}: ${n} credit, ${z} no credit">${esc(ltPartLabel(it))} <b class="ok">${n}</b>${z ? `<span class="bad"> ✗${z}</span>` : ''}</span>`; };
-  return `<div class="card"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T.length, 'target')} · ${plural(act.length, 'student')}${selKey !== undefined ? ' · click a target for its students' : ''}</span></div>
+  return `<div class="card"><div class="row"><h2>Learning targets</h2><span class="muted">${plural(T0.length, 'target')}${nNot ? ` · ${T0.length - nNot} given` : ''} · ${plural(act.length, 'student')}${selKey !== undefined ? ' · click a target for its students' : ''}${hide ? ` · ${T0.length - T.length} hidden` : ''}</span>
+      <label class="ctl" title="Hide targets no student has a mark on yet (on any part). Remembered for this class."><input type="checkbox" id="stHideLt" ${cui().stats.hideLt ? 'checked' : ''}> Hide targets not given yet${nNot ? ` (${nNot})` : ''}</label></div>
     <div class="tblwrap" style="max-height:none"><table class="list"><thead><tr><th>Target</th><th>Credit on each part</th><th class="r">Met</th><th class="r">Partly</th><th class="r" title="Has a mark on at least one part">Attempted</th><th style="width:30%"></th></tr></thead><tbody>
     ${groups.map(g => `<tr class="cat"><td colspan="6"><b>${esc(g || 'No group')}</b></td></tr>` + T.filter(t => t.group === g).map(t => { const met = cnt(t, x => x === 'met'), pt = cnt(t, x => x === 'part'), at = act.filter(s => t.items.some(it => getG(c, s.id, it.id) !== '')).length;
-      const k = 't:' + ltKey(t.code), on = selKey !== undefined ? selKey === k : t.items.includes(cur);
+      const k = 't:' + ltKey(t.code), on = isOn(t);
       return `<tr class="click${on ? ' sel' : ''}" ${selKey !== undefined ? `data-stsel="${esc(k)}" title="Look at ${esc(t.code)} below"` : `data-stit="${t.items[0].id}" title="Look at ${esc(t.items[0].name)}"`}><td><b>${esc(t.code)}</b>${t.name ? ` <span class="dim">${esc(t.name)}</span>` : ''}</td><td>${t.items.map(part).join(' · ')}</td><td class="r">${met}</td><td class="r ${pt ? 'warn' : ''}">${pt || ''}</td><td class="r">${at}</td>
         <td><div class="ltbar">${[[met, 'var(--green)'], [pt, 'var(--amber)'], [act.length - met - pt, 'var(--line2)']].filter(x => x[0] > 0).map(([n, col]) => `<i style="flex:${n};background:${col}"></i>`).join('')}</div></td></tr>`; }).join('')).join('')}
     </tbody></table></div></div>`;
@@ -2800,6 +2804,7 @@ $('#v-stats').addEventListener('click', e => {
 $('#v-stats').addEventListener('change', e => {
   if (e.target.id === 'stItem') { const c = cls(); if (c && ltStatsOn(c)) cui().stats.lt = e.target.value; else cui().stats.iid = e.target.value; save(); renderStats(); }
   else if (e.target.id === 'stHide') { cui().stats.hideBlank = e.target.checked; save(); renderStats(); }
+  else if (e.target.id === 'stHideLt') { cui().stats.hideLt = e.target.checked; save(); renderStats(); }
 });
 
 /* ================= Change history ================= */
