@@ -1384,7 +1384,7 @@ function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
   u.sort ||= []; u.cats ||= []; u.lts ||= []; u.part ||= ''; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
-  u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}};
+  u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}}; u.cg.hideLt ??= true; u.cg.hideCalc ??= false;
   u.cols ||= {cats: [], missing: false}; u.cols.lt ||= []; u.hide ||= [];
   delete u.review;   // the old Review class tab
   u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false; u.stats.hideLt ??= false;
@@ -2450,11 +2450,15 @@ function histHTML(c, pcts, what) {
 }
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 /* ---- assignment check ---- */
-/* Every graded points item (anyone has a score): class average, how many are missing, how many scored below passing, flags. */
-function assignRows(c, CG) {
+/* Every graded points item (anyone has a score): class average, how many are missing, how many scored below passing, flags.
+   parts: also every learning-target part nobody has a mark on yet (ng: true; never missing or flagged). */
+function assignRows(c, CG, parts = false) {
   const act = c.students.filter(s => !s.dropped), pass = passPct(c), RT = retestMap(c);
-  return c.items.filter(it => it.type === 'num' && (CG.giv.has(it.id) || ((retestOrig(c, it) || !inGrade(c, it)) && act.some(s => isScore(getG(c, s.id, it.id)))))).map(it => {
+  const graded = it => CG.giv.has(it.id) || ((retestOrig(c, it) || !inGrade(c, it)) && act.some(s => isScore(getG(c, s.id, it.id))));
+  const ltIds = parts ? new Set(ltTargets(c).flatMap(t => t.items.map(it => it.id))) : new Set();
+  return c.items.filter(it => it.type === 'num' && (graded(it) || ltIds.has(it.id))).map(it => {
     const st = itemStats(c, it), rt = !!retestOrig(c, it) || !inGrade(c, it);
+    if (!graded(it)) return {it, rt, ng: true, mean: null, n: 0, total: act.length, miss: 0, missWho: [], low: 0, flags: []};
     let miss = 0, low = 0, over = 0, ex = 0; const missWho = [];
     for (const s of act) {
       const v = getG(c, s.id, it.id);
@@ -2471,7 +2475,12 @@ function assignRows(c, CG) {
   });
 }
 function assignCheckHTML(c, CG, u) {
-  let rows = assignRows(c, CG); u.cg.isort ||= {key: 'mean', dir: 1};
+  // Hide targets not given yet (on unless turned off): leaves out target parts nobody has a mark on. Hide formula items: leaves out items worked out by a formula. Both remembered per class.
+  const T = ltTargets(c), act = c.students.filter(s => !s.dropped);
+  const nNot = T.filter(t => !t.items.some(it => act.some(s => getG(c, s.id, it.id) !== ''))).length;
+  let rows = assignRows(c, CG, T.length && !u.cg.hideLt); u.cg.isort ||= {key: 'mean', dir: 1};
+  const nCalc = rows.filter(r => isCalc(r.it)).length; if (u.cg.hideCalc) rows = rows.filter(r => !isCalc(r.it));
+  const toggles = `${T.length ? `<label class="ctl" title="Leave out the parts of learning targets that no student has a mark on yet. Remembered for this class."><input type="checkbox" id="cgHideLt" ${u.cg.hideLt ? 'checked' : ''}> Hide targets not given yet${nNot ? ` (${nNot})` : ''}</label>` : ''}${nCalc ? `<label class="ctl" title="Leave out items calculated by a formula from other items. Remembered for this class."><input type="checkbox" id="cgHideCalc" ${u.cg.hideCalc ? 'checked' : ''}> Hide formula items (${nCalc})</label>` : ''}`;
   // learning-target classes: filter by the targets' group (Core, Supplementary, …); All also lists items that aren't target parts
   const grpOf = r => r.it.lt ? ltGroupOf(c, r.it.lt) : '';
   const grps = isLT(c) ? c.grading.lt.groups.filter(g => rows.some(r => grpOf(r) === g)) : [];
@@ -2488,12 +2497,12 @@ function assignCheckHTML(c, CG, u) {
   const val = r => srt.key === 'name' ? null : srt.key === 'mean' ? r.mean ?? 1e9 : r[srt.key];
   rows.sort((a, b) => srt.key === 'name' ? natCmp(a.it.name, b.it.name) * srt.dir : (val(a) - val(b)) * srt.dir || c.items.indexOf(a.it) - c.items.indexOf(b.it));
   const nFlag = rows.filter(r => r.flags.length).length;
-  return `<div class="card"><div class="row"><h2>Check assignments</h2><span class="muted">${plural(rows.length, 'graded item')}${nFlag ? ` · <span class="warn">${nFlag} to look at</span>` : ''}</span></div>
-    <p class="sub">Every points item someone has a score on, worst class average first. Click an item to open its column in Enter grades.</p>
+  return `<div class="card"><div class="row"><h2>Check assignments</h2><span class="muted">${plural(rows.length, 'item')}${nFlag ? ` · <span class="warn">${nFlag} to look at</span>` : ''}</span><div class="grow"></div>${toggles}</div>
+    <p class="sub">Every points item someone has a score on${u.cg.hideLt || !T.length ? '' : ', and every learning-target part'}, worst class average first. Click an item to open its column in Enter grades.</p>
     ${chips}${rows.length ? `<div class="tblwrap"><table class="list"><thead><tr>
       <th class="sortable" data-cgi="name">Item${ar('name')}</th><th>Category</th><th class="sortable r" data-cgi="mean">Class average${ar('mean')}</th><th class="sortable r" data-cgi="n">Graded${ar('n')}</th><th class="sortable r" data-cgi="miss">Missing${ar('miss')}</th><th class="sortable r" data-cgi="low" title="Scores below the passing percentage (${passPct(c)}%)">Below passing${ar('low')}</th><th>Look at</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
-        <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}"${r.miss ? ` title="Missing: ${esc(r.missWho.join(', '))}"` : ''}>${r.rt ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
+      ${rows.map(r => `<tr class="click" data-gocol="${r.it.id}" title="Open ${esc(r.it.name)} in Enter grades"><td><b>${esc(r.it.name)}</b>${r.rt ? ' <span class="dim" style="font-size:12px">retest</span>' : ''}${r.ng ? ' <span class="dim" style="font-size:12px">not given yet</span>' : ''}</td><td class="muted">${esc(r.it.cat)}</td>
+        <td class="r ${gradeCls(c, r.mean)}">${fmtPct(r.mean)}</td><td class="r">${r.n}/${r.total}</td><td class="r ${r.miss ? 'warn' : ''}"${r.miss ? ` title="Missing: ${esc(r.missWho.join(', '))}"` : ''}>${r.rt || r.ng ? '<span class="dim">—</span>' : r.miss || ''}</td><td class="r">${r.low || ''}</td>
         <td class="muted" style="font-size:12.5px;white-space:normal">${esc(r.flags.join('; '))}</td></tr>`).join('')}
       </tbody></table></div><p class="dim" style="font-size:12.5px;margin:8px 0 0">Missing counts blanks that count as 0 (not EX, and not an exam whose retest has a score). Retests are never missing. ${HEAT_KEY(c)}</p>` : `<div class="muted">${nAll ? `No ${part ? LT_PARTS[part].toLowerCase() + 's' : 'items'}${grp ? ` in ${esc(grp)} learning targets` : ''}.` : 'No graded points items yet.'}</div>`}</div>`;
 }
@@ -2522,7 +2531,11 @@ $('#v-course').addEventListener('click', e => {
   }
   const tr = e.target.closest('tr[data-sum]'); if (tr) openSummary(tr.dataset.sum, $('#v-course')._list);
 });
-$('#v-course').addEventListener('change', e => { if (e.target.id === 'cgOf') { cui().cg.ltOf = e.target.value; save(); renderCourse(); } });
+$('#v-course').addEventListener('change', e => {
+  if (e.target.id === 'cgOf') { cui().cg.ltOf = e.target.value; save(); renderCourse(); }
+  else if (e.target.id === 'cgHideLt') { cui().cg.hideLt = e.target.checked; save(); renderCourse(); }
+  else if (e.target.id === 'cgHideCalc') { cui().cg.hideCalc = e.target.checked; save(); renderCourse(); }
+});
 $('#v-course').addEventListener('input', e => { if (e.target.id === 'cgQ') { S.cgQ = e.target.value; const pos = e.target.selectionStart; renderCourse(); const q = $('#cgQ'); q.focus(); q.setSelectionRange(pos, pos); } });
 
 /* ================= Statistics view ================= */
