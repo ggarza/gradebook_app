@@ -2409,7 +2409,7 @@ function renderCourse() {
       <div class="stat watch"><span>Watch</span><b>${counts.watch}</b></div>
       <div class="stat"><span>On track</span><b>${counts.ok}</b></div>
       <div class="stat"><span>Letter grades</span><div class="dist">${dist.map(([l, n]) => `<div title="${n} ${l}"><span>${n}</span><i style="height:${Math.round(n / maxD * 40)}px"></i><span>${l}</span></div>`).join('')}</div></div>
-      ${lt ? '' : abcTile(act.filter(s => res(s).pct != null && ['A', 'B', 'C'].includes(res(s).letter)), act.length)}
+      ${abcTile(act.filter(s => res(s).pct != null && ['A', 'B', 'C'].includes(res(s).letter)), act.length)}
     </div>
     <div class="filters" style="margin-bottom:8px">
       <div class="search"><input id="cgQ" type="search" placeholder="Find student" value="${esc(S.cgQ)}" autocomplete="off"><kbd>/</kbd></div>
@@ -2572,7 +2572,7 @@ function ltStatsPick(c, L, sel) {
   return `<button class="btn small" data-st="prev" ${i > 0 ? '' : 'disabled'} title="Previous (←)">‹</button><select id="stItem" title="The target or item to look at (← → step through)">${L.tg.map(x => `<optgroup label="${esc(x.g || 'No group')}">${x.ts.map(t => `<option value="t:${esc(ltKey(t.code))}" ${sel === 't:' + ltKey(t.code) ? 'selected' : ''}>${esc(ltTitle(t))}</option>`).join('')}</optgroup>`).join('')}${L.other.length ? `<optgroup label="Other items">${L.other.map(it => `<option value="${it.id}" ${sel === it.id ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</optgroup>` : ''}</select><button class="btn small" data-st="next" ${i < L.keys.length - 1 ? '' : 'disabled'} title="Next (→)">›</button>`;
 }
 const namesTip = (xs, w) => xs.length ? ` title="${esc(w)}: ${esc(xs.map(x => plainName(x.s || x)).join(', '))}"` : '';
-/* The A, B, or C tile (Statistics in a targets class, Course grades in a weighted one; at the right end of its row, set off by a divider, larger): the share of n active students whose current letter is A, B or C (xs: those students; no grade yet counts as not). */
+/* The A, B, or C tile (Statistics in a targets class, Course grades in every class; at the right end of its row, set off by a divider, larger): the share of n active students whose current letter is A, B or C (xs: those students; no grade yet counts as not). */
 const abcTile = (xs, n) => `<div class="stat key"${namesTip(xs, 'A, B, or C')}><span>A, B, or C</span><b>${n ? Math.round(xs.length / n * 100) + '%' : '—'}</b><small>${xs.length} of ${plural(n, 'student')} right now</small></div>`;
 /* Course progress: letters, who is one step from the next letter, targets met in each group (letter minimums marked), the WeBWorK spread in rule bands. */
 function ltProgressHTML(c, act, CG) {
