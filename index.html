@@ -2568,11 +2568,13 @@ function ltStatsPick(c, L, sel) {
   return `<button class="btn small" data-st="prev" ${i > 0 ? '' : 'disabled'} title="Previous (←)">‹</button><select id="stItem" title="The target or item to look at (← → step through)">${L.tg.map(x => `<optgroup label="${esc(x.g || 'No group')}">${x.ts.map(t => `<option value="t:${esc(ltKey(t.code))}" ${sel === 't:' + ltKey(t.code) ? 'selected' : ''}>${esc(ltTitle(t))}</option>`).join('')}</optgroup>`).join('')}${L.other.length ? `<optgroup label="Other items">${L.other.map(it => `<option value="${it.id}" ${sel === it.id ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</optgroup>` : ''}</select><button class="btn small" data-st="next" ${i < L.keys.length - 1 ? '' : 'disabled'} title="Next (→)">›</button>`;
 }
 const namesTip = (xs, w) => xs.length ? ` title="${esc(w)}: ${esc(xs.map(x => plainName(x.s || x)).join(', '))}"` : '';
+/* The A, B, or C tile: the share of active students whose current letter is A, B or C (no grade yet counts as not). */
+const cUp = (rs, n) => { const xs = rs.filter(x => ['A', 'B', 'C'].includes(x.r.lt.letter)); return `<div class="stat"${namesTip(xs, 'A, B, or C')}><span>A, B, or C</span><b>${n ? Math.round(xs.length / n * 100) + '%' : '—'}</b><small>${xs.length} of ${n}</small></div>`; };
 /* Course progress: letters, who is one step from the next letter, targets met in each group (letter minimums marked), the WeBWorK spread in rule bands. */
 function ltProgressHTML(c, act, CG) {
   const L = c.grading.lt, T = ltTargets(c), rs = act.map(s => ({s, r: CG.res.get(s.id)})).filter(x => x.r?.lt);
   const rules = LETTERS.filter(l => !ltRuleEmpty(c, l)), by = l => rs.filter(x => x.r.lt.letter === l), none = rs.filter(x => !x.r.lt.letter);
-  const letters = `<div class="stats">${[...LETTERS, 'F'].map(l => `<div class="stat"${namesTip(by(l), l)}><span>${l}</span><b${l === 'F' && by(l).length ? ' class="bad"' : ''}>${by(l).length}</b></div>`).join('')}${none.length ? `<div class="stat"${namesTip(none, 'No grade yet')}><span>No grade yet</span><b>${none.length}</b><small>nothing given</small></div>` : ''}</div>`;
+  const letters = `<div class="stats">${[...LETTERS, 'F'].map(l => `<div class="stat"${namesTip(by(l), l)}><span>${l}</span><b${l === 'F' && by(l).length ? ' class="bad"' : ''}>${by(l).length}</b></div>`).join('')}${none.length ? `<div class="stat"${namesTip(none, 'No grade yet')}><span>No grade yet</span><b>${none.length}</b><small>nothing given</small></div>` : ''}${cUp(rs, act.length)}</div>`;
   // one step from the next letter up: one more target, or only WeBWorK short
   const near = new Map(rules.map(l => [l, {one: [], ww: []}]));
   for (const x of rs) {
