@@ -1384,7 +1384,7 @@ function cui() {
   const c = cls(); if (!c) return null;
   const u = DB.ui.cls[c.id] ||= {};
   u.sort ||= []; u.cats ||= []; u.lts ||= []; u.part ||= ''; if (!Array.isArray(u.missing)) u.missing = u.missing ? [u.missing] : []; u.showDropped ??= false; u.itemQ ??= ''; u.act ||= null;
-  u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}}; u.cg.hideLt ??= true; u.cg.hideCalc ??= false;
+  u.cg ||= {filter: 'all', sort: {key: 'course', dir: 1}}; u.cg.hideLt ??= true; u.cg.showCalc ??= false; delete u.cg.hideCalc;   // hideCalc (off by default) was saved for a day; showCalc starts everyone hidden
   u.cols ||= {cats: [], missing: false}; u.cols.lt ||= []; u.hide ||= [];
   delete u.review;   // the old Review class tab
   u.stats ||= {iid: null, sort: {key: 'score', dir: 1}}; u.stats.hideBlank ??= false; u.stats.hideLt ??= false;
@@ -2475,12 +2475,12 @@ function assignRows(c, CG, parts = false) {
   });
 }
 function assignCheckHTML(c, CG, u) {
-  // Hide targets not given yet (on unless turned off): leaves out target parts nobody has a mark on. Hide formula items: leaves out items worked out by a formula. Both remembered per class.
+  // Hide targets not given yet (on unless turned off): leaves out target parts nobody has a mark on. Hide formula items (also on unless turned off): leaves out items worked out by a formula. Both remembered per class.
   const T = ltTargets(c), act = c.students.filter(s => !s.dropped);
   const nNot = T.filter(t => !t.items.some(it => act.some(s => getG(c, s.id, it.id) !== ''))).length;
   let rows = assignRows(c, CG, T.length && !u.cg.hideLt); u.cg.isort ||= {key: 'mean', dir: 1};
-  const nCalc = rows.filter(r => isCalc(r.it)).length; if (u.cg.hideCalc) rows = rows.filter(r => !isCalc(r.it));
-  const toggles = `${T.length ? `<label class="ctl" title="Leave out the parts of learning targets that no student has a mark on yet. Remembered for this class."><input type="checkbox" id="cgHideLt" ${u.cg.hideLt ? 'checked' : ''}> Hide targets not given yet${nNot ? ` (${nNot})` : ''}</label>` : ''}${nCalc ? `<label class="ctl" title="Leave out items calculated by a formula from other items. Remembered for this class."><input type="checkbox" id="cgHideCalc" ${u.cg.hideCalc ? 'checked' : ''}> Hide formula items (${nCalc})</label>` : ''}`;
+  const nCalc = rows.filter(r => isCalc(r.it)).length; if (!u.cg.showCalc) rows = rows.filter(r => !isCalc(r.it));
+  const toggles = `${T.length ? `<label class="ctl" title="Leave out the parts of learning targets that no student has a mark on yet. Remembered for this class."><input type="checkbox" id="cgHideLt" ${u.cg.hideLt ? 'checked' : ''}> Hide targets not given yet${nNot ? ` (${nNot})` : ''}</label>` : ''}${nCalc ? `<label class="ctl" title="Leave out items calculated by a formula from other items. Remembered for this class."><input type="checkbox" id="cgHideCalc" ${u.cg.showCalc ? '' : 'checked'}> Hide formula items (${nCalc})</label>` : ''}`;
   // learning-target classes: filter by the targets' group (Core, Supplementary, …); All also lists items that aren't target parts
   const grpOf = r => r.it.lt ? ltGroupOf(c, r.it.lt) : '';
   const grps = isLT(c) ? c.grading.lt.groups.filter(g => rows.some(r => grpOf(r) === g)) : [];
@@ -2534,7 +2534,7 @@ $('#v-course').addEventListener('click', e => {
 $('#v-course').addEventListener('change', e => {
   if (e.target.id === 'cgOf') { cui().cg.ltOf = e.target.value; save(); renderCourse(); }
   else if (e.target.id === 'cgHideLt') { cui().cg.hideLt = e.target.checked; save(); renderCourse(); }
-  else if (e.target.id === 'cgHideCalc') { cui().cg.hideCalc = e.target.checked; save(); renderCourse(); }
+  else if (e.target.id === 'cgHideCalc') { cui().cg.showCalc = !e.target.checked; save(); renderCourse(); }
 });
 $('#v-course').addEventListener('input', e => { if (e.target.id === 'cgQ') { S.cgQ = e.target.value; const pos = e.target.selectionStart; renderCourse(); const q = $('#cgQ'); q.focus(); q.setSelectionRange(pos, pos); } });
 
