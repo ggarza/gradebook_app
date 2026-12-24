@@ -270,6 +270,7 @@ A shareable demo at `<site>/preview/` (from disk: `preview/index.html`), with ma
 - Grade trend (recent items vs earlier) as an at-risk signal.
 - Plus/minus letter grades.
 - Bringing absences from the Attendance app into the at-risk view.
+- A class summary like the removed **Class at a glance** card (top of Course grades until December 2026; its code is in `renderCourse` before commit 1790f1e, e.g. `git show a4026d0:index.html`). Most worth bringing back: in a learning-targets class, a table per group of the number of targets, how many have been **given** so far (any mark on a part), the average met and how many students met them all. It also showed what is now shown nowhere else: the class median, the letter cutoffs and passing %, and **Assignments to look at** (the 5 worst flagged items from Check assignments, clicking one opens its column on Enter grades).
 
 ## Privacy
 
