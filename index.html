@@ -1329,6 +1329,11 @@ function crsHTML(c, r) {
   if (r.lt) { const T = c.grading.lt.groups.reduce((a, g) => [a[0] + r.lt.cnt[g].met, a[1] + ltDen(r.lt.cnt[g])], [0, 0]); return r.lt.letter ? `${T[0]}/${T[1]}<span class="lt">${esc(r.letter)}</span>` : '—'; }
   return r.pct == null ? '—' : `${r1(r.pct)}<span class="lt">${esc(r.letter)}</span>`;
 }
+/* Course grade as a number for sorting: the percentage, or for targets the letter so far, then targets met; null when there's no grade yet. */
+function courseSortVal(c, r) {
+  if (!r?.lt) return r?.pct ?? null;
+  return r.lt.letter ? (LETTERS.length - letterRank(r.lt.letter)) * 1e4 + c.grading.lt.groups.reduce((a, g) => a + r.lt.cnt[g].met, 0) : null;
+}
 function courseCls(c, r) {
   if (!r.lt) return gradeCls(c, r.pct);
   return !r.lt.letter ? '' : r.status === 'risk' ? 'g-fail' : r.status === 'retest' ? 'g-retest' : r.status === 'watch' ? 'g-near' : r.letter === 'A' ? 'g-a' : r.letter === 'B' ? 'g-b' : '';
@@ -1682,7 +1687,7 @@ const numVal = v => v === '' ? -2 : v === 'EX' ? -1 : +v;
 function cmpBy(c, key, a, b, items) {
   if (key === 'name') return cmpName(a, b);
   if (key === 'first') return cmpFirst(a, b);
-  if (key === 'course') { const x = S.CG.res.get(a.id).pct, y = S.CG.res.get(b.id).pct; return (x ?? -1) - (y ?? -1); }
+  if (key === 'course') return (courseSortVal(c, S.CG.res.get(a.id)) ?? -1) - (courseSortVal(c, S.CG.res.get(b.id)) ?? -1);
   if (key === 'missing') return S.CG.res.get(a.id).missing.length - S.CG.res.get(b.id).missing.length;
   if (key.startsWith('ltg:')) { const g = decodeURIComponent(key.slice(4)); return ltGrpPct(S.CG.res.get(a.id), g) - ltGrpPct(S.CG.res.get(b.id), g); }
   if (key.startsWith('cat:')) { const k = c.grading.cats.find(x => 'cat:' + x.id === key); const x = catResult(c, a.id, S.CG.giv, k).pct, y = catResult(c, b.id, S.CG.giv, k).pct; return (x ?? -1) - (y ?? -1); }
@@ -1893,7 +1898,7 @@ function renderGrid() {
   const xLeft = i => W.stu + W.crs + i * W_X, xEnd = i => i === XC.length - 1 ? ' pinend' : '';
   let h = `<colgroup><col style="width:${W.stu}px"><col style="width:${W.crs}px">${XC.map(() => `<col style="width:${W_X}px">`).join('')}` + items.map(it => `<col style="width:${it.type === 'num' ? W.num : W.text}px">`).join('') + '</colgroup>';
   h += `<thead><tr><th class="stu" data-key="name" title="Click to sort: last name A–Z, last name Z–A, first name A–Z, first name Z–A, then back to the class order. Click a student's name to open their summary.">Student${arrowFor('name')}<div class="imeta">${stu.length} shown</div></th>
-    <th class="crs${XC.length ? ' pinmid' : ''}" data-key="course" title="${wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
+    <th class="crs${XC.length ? ' pinmid' : ''}" data-key="course" title="${isLT(c) ? 'Learning targets met and the letter earned so far. Click to sort by letter, then by targets met.' : wk ? 'Weighted course grade (set up in Set up class → Course grade)' : 'Course grade: total points so far. Set category weights in Set up class → Course grade.'}">Course${arrowFor('course')}<div class="imeta">${wk ? 'weighted' : 'no weights'}</div></th>`
     + XC.map((x, i) => { const hd = xcHead(c, x); return `<th class="xc${xEnd(i)}" style="left:${xLeft(i)}px" data-key="${x.key}" title="${esc(hd.tip)}"><div class="iname">${esc(hd.label)}${arrowFor(x.key)}</div><div class="imeta">${esc(hd.meta)}</div></th>`; }).join('')
     + items.map(it => thItem(c, it)).join('') + '</tr></thead><tbody>';
   h += stu.map(s => rowHTML(c, s, items)).join('');
@@ -2376,7 +2381,7 @@ function renderCourse() {
   const srt = u.cg.sort, ord = ST_ORD;
   const key = (s) => {
     const r = res(s);
-    if (srt.key === 'course') return lt ? (r.pct ?? -1) * 1000 + ltMet(r) : r.pct ?? -1; if (srt.key === 'status') return ord[r.status];
+    if (srt.key === 'course') return courseSortVal(c, r) ?? -1; if (srt.key === 'status') return ord[r.status];
     if (srt.key.startsWith('g:')) return r.lt?.cnt[srt.key.slice(2)]?.met ?? -1; if (srt.key === 'ww') return r.lt?.ww ?? -1;
     if (srt.key === 'missing') return r.missing.length; if (srt.key === 'exam') return r.examPct ?? -1;
     const cr = r.cats.find(x => x.k.id === srt.key); return cr ? (cr.pct ?? -1) : -1;
@@ -2646,7 +2651,7 @@ function ltTargetHTML(c, u, act, CG, t, L) {
   u.stats.sort ||= {key: 'score', dir: 1};
   const srt = u.stats.sort, ar = k => arrow1(srt, k), byName = sortCol(srt.key) === 'name';
   const rank = r => r.st === 'met' ? 3 : r.st === 'part' ? 2 : r.st === 'none' ? (r.any ? 1 : 0) : 4;
-  const key = r => srt.key === 'course' ? (r.r?.pct ?? -1) : rank(r), hide = u.stats.hideBlank && nt.length;
+  const key = r => srt.key === 'course' ? (courseSortVal(c, r.r) ?? -1) : rank(r), hide = u.stats.hideBlank && nt.length;
   const list = rows.filter(r => !hide || !nt.includes(r)).sort((a, b) => byName ? nameCmp(srt)(a.s, b.s) : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
   const mk = v => v === '1' ? '<span class="ok">✓</span>' : v === '0' ? '<span class="bad">✗</span>' : v === 'EX' ? '<i>EX</i>' : '<span class="dim">—</span>';
   const ST = r => r.st === 'met' ? '<span class="ok">met</span>' : r.st === 'part' ? '<span class="warn">partly</span>' : r.st === 'none' ? (r.any ? '<span class="bad">not met</span>' : '<span class="dim">not attempted</span>') : '<span class="dim">excused</span>';
@@ -2767,7 +2772,7 @@ function renderStats() {
   u.stats.sort ||= {key: 'score', dir: 1};
   const srt = u.stats.sort, ar = k => arrow1(srt, k), byName = sortCol(srt.key) === 'name';
   const rank = r => r.kind === 'score' ? (r.pct ?? 0) : r.kind === 'missing' ? -2 : r.kind === 'blank' ? -1 : 1e9;
-  const key = r => srt.key === 'course' ? (r.r.pct ?? -1) : rank(r);
+  const key = r => srt.key === 'course' ? (courseSortVal(c, r.r) ?? -1) : rank(r);
   const noScore = rows.filter(r => r.kind === 'missing' || r.kind === 'blank'), hide = u.stats.hideBlank && noScore.length;
   const list = rows.filter(r => !hide || !noScore.includes(r)).sort((a, b) => byName ? nameCmp(srt)(a.s, b.s) : (key(a) - key(b)) * srt.dir || cmpName(a.s, b.s));
   const cell = r => r.kind === 'score' && pf ? `<td class="r ${gradeCls(c, r.pct)}">${esc(markOf(it, r.raw))}</td><td class="r ${gradeCls(c, r.pct)}">${r.raw === '1' ? 'credit' : r.raw === '0' ? 'no credit' : ''}</td>`
@@ -5001,11 +5006,7 @@ function emGroups(c, E, CG) {
 const EM_SORTS = ['name', 'item:asc', 'item:desc', 'course:asc', 'course:desc'];
 function emSortVal(c, s, key, it, CG) {
   const r = CG.res.get(s.id);
-  if (key === 'course' || it?.type === 'letter') {
-    if (!r.lt) return r.pct;
-    const l = r.lt.letter; if (!l) return null;
-    return (LETTERS.length - letterRank(l)) * 1e4 + c.grading.lt.groups.reduce((a, g) => a + r.lt.cnt[g].met, 0);
-  }
+  if (key === 'course' || it?.type === 'letter') return courseSortVal(c, r);
   if (!it) return null;
   const ev = emVal(c, s, it, CG);
   if (it.type === 'mcount') return +ev.v;
