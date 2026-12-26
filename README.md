@@ -1,8 +1,10 @@
 # Gradebook
 
-A quick way to enter and edit grades for several classes, compute a weighted course grade, and spot students who are at risk. Grades are exported to Brightspace as an import CSV.
+A quick way to enter and edit grades for several classes, compute course grades (weighted categories or learning targets), and spot students who are at risk. Grades are exported to Brightspace as an import CSV.
 
 **Open it:** https://ggarza.github.io/gradebook_app/
+
+**Try it with made-up classes:** https://ggarza.github.io/gradebook_app/preview/ (kept separate from your real gradebook)
 
 ## How it works
 
@@ -14,11 +16,13 @@ A quick way to enter and edit grades for several classes, compute a weighted cou
 ## Features
 
 - Fast grade grid with keyboard entry, filters, notes, undo/redo and a full change history
-- Weighted categories, drop lowest, letter cutoffs, and an at-risk view
-- Student summaries you can print
-- Email drafts from templates (opened in your mail app, never sent automatically)
+- Weighted classes: categories, drop lowest, letter cutoffs
+- Learning-target classes: letters from targets met, with printable progress trackers
+- At-risk view, statistics and printable student summaries
+- Formula columns (guide and examples in Help)
+- Email drafts from templates, or a mail merge CSV (never sent automatically)
 - Brightspace CSV export and import
-- Automatic copies and a 30-day Recently deleted bin
+- Automatic copies, a storage meter and a 30-day Recently deleted bin
 
 See [gradebook-spec.md](gradebook-spec.md) for the full specification.
 
@@ -28,4 +32,10 @@ Backups, exports, printed summaries and email drafts contain student grades. Sto
 
 ## Development
 
-Edit `index.html` and open it in a browser (from disk, or with `python3 -m http.server` to test offline support). Pushing to `main` publishes the site. Guidance for AI coding agents is in [AGENTS.md](AGENTS.md).
+Edit `index.html` and open it in a browser (from disk, or with `python3 -m http.server` to test offline support). Run the tests with Node 18+ (no packages needed):
+
+```sh
+for f in tests/*.test.js; do node "$f" || break; done
+```
+
+Pushing to `main` publishes the site. Guidance for AI coding agents is in [AGENTS.md](AGENTS.md).
